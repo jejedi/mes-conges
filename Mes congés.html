@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<!--
+  MES CONGÉS — planificateur de congés personnel, en un seul fichier.
+  Aucune installation : ouvrir ce fichier dans un navigateur suffit.
+
+  Organisation du fichier
+    1. <style>   : variables de couleur des 4 thèmes, puis styles par zone
+                   (base, en-tête, barre d'outils, calendrier, vues, colonne latérale, mobile)
+    2. <body>    : en-tête, barre d'outils, calendrier (#months) et colonne latérale
+    3. <script>  : réglages, jours fériés, thèmes et vues, affichage, pose des jours,
+                   sélection souris/tactile, sauvegarde, fichier JSON
+
+  Format des données (localStorage "conges-simple-v1", et fichier JSON exporté)
+    {
+      "2027": {
+        "totals": { "CP": 25, "RTT": 11 },            // droits de l'année
+        "days":   { "2027-05-03": { "am": "CP", "pm": "CP" } }  // matin / après-midi
+      }
+    }
+    Types : "CP" (congé payé), "RTT", "SS" (sans solde). null = demi-journée travaillée.
+
+  Modes de sauvegarde (fichier ouvert en local, panneau ouvert par le statut sous le titre) :
+    - Navigateur : localStorage seulement (toujours actif, quel que soit le mode).
+    - OneDrive, page en ligne (https) : « Se connecter avec Microsoft » ouvre une popup de
+      connexion, puis le .json est lu et réécrit dans OneDrive via Microsoft Graph.
+      Il faut une inscription d'application Azure (type « Application monopage »,
+      adresse de redirection = adresse de cette page) : mettre son identifiant dans MS_CLIENT_ID.
+      La connexion dure 24 h, ensuite un clic sur « Reconnecter » suffit.
+    - OneDrive, fichier ouvert en local (Edge / Chrome) : « Lier un fichier » choisit un .json, par exemple
+      dans le dossier OneDrive ; il est réécrit à chaque changement et OneDrive le synchronise.
+      Le lien est retenu dans le navigateur (IndexedDB).
+    - GitHub : dépôt « propriétaire/dépôt », chemin du .json, branche et jeton personnel
+      (fine-grained, droit Contents en lecture/écriture sur ce seul dépôt). Le fichier est lu
+      à l'ouverture puis réécrit (commit) après chaque changement. Réglages et jeton restent
+      dans ce navigateur (localStorage "conges-github").
+
+  Préférences mémorisées : thème ("conges-skin"), vue ("conges-view"),
+  encart des fériés ouvert ou fermé ("conges-foldHols"),
+  mode de sauvegarde ("conges-mode").
+  Publié sur Claude, la page enregistre aussi les données dans le compte (capacité db).
+-->
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mes congés</title>
+<meta name="claude:search" content="Planificateur personnel de congés sur une année : un calendrier des douze mois où l'on marque chaque jour en congé payé, RTT ou sans solde, à la journée ou à la demi-journée. Les compteurs de jours posés et restants se mettent à jour, les week-ends et les jours fériés français ont un fond coloré, les fériés avec une pastille en plus. Style moderne et chaleureux, avec quatre thèmes de couleurs : Warm & Vibrant, Ocean, Nature et Midnight. Vues année, trimestre, mois et frise (une ligne par mois). Ressemble à un agenda annuel ou à un tableau Excel de planning de congés.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+/* ===================================================================
+   1. THÈMES — toutes les couleurs sont ici
+   --bg fond · --card cartes et boutons · --cell-hover survol d'un jour
+   --line bordures · --ink texte · --mute texte secondaire
+   --we / --we-ink week-ends et fériés · --hol-ink pastille des fériés
+   --CP --RTT --SS couleurs des congés, et --XX-ink le texte posé dessus
+   =================================================================== */
+:root,:root[data-skin=vibrant]{color-scheme:light;
+  --bg:#F7F8FA;--card:#FFFFFF;--cell:#F7F8FA;--cell-hover:#EEF0F4;--line:#E6E8EE;--ink:#1F2430;--mute:#6B7280;
+  --we:#E9E1D6;--we-ink:#5E554B;--hol-ink:#C2503F;
+  --CP:#D96C52;--RTT:#36A58A;--SS:#E9A23B;--CP-ink:#1F2430;--RTT-ink:#1F2430;--SS-ink:#1F2430;--X:#6B7280;--X-ink:#FFFFFF;
+  --accent:#D96C52;--ring:rgba(217,108,82,.35)}
+:root[data-skin=ocean]{color-scheme:light;
+  --bg:#F5F8FB;--card:#FFFFFF;--cell:#F5F8FB;--cell-hover:#EAF1F8;--line:#DDE6EF;--ink:#1B2A3A;--mute:#64748B;
+  --we:#E5E1D9;--we-ink:#585248;--hol-ink:#C0503D;
+  --CP:#3978C6;--RTT:#29A6A1;--SS:#E6A34B;--CP-ink:#FFFFFF;--RTT-ink:#1B2A3A;--SS-ink:#1B2A3A;--X:#64748B;--X-ink:#FFFFFF;
+  --accent:#3978C6;--ring:rgba(57,120,198,.35)}
+:root[data-skin=nature]{color-scheme:light;
+  --bg:#F7F8F1;--card:#FFFFFF;--cell:#F7F8F1;--cell-hover:#EFF1E4;--line:#E2E5D5;--ink:#2A2E22;--mute:#737866;
+  --we:#E4DFD2;--we-ink:#5A5446;--hol-ink:#A9543B;
+  --CP:#B96F4E;--RTT:#4F9475;--SS:#C69B43;--CP-ink:#FFFFFF;--RTT-ink:#1A1E14;--SS-ink:#2A2E22;--X:#737866;--X-ink:#FFFFFF;
+  --accent:#4F9475;--ring:rgba(79,148,117,.35)}
+:root[data-skin=midnight]{color-scheme:dark;
+  --bg:#202736;--card:#293344;--cell:#36425A;--cell-hover:#3F4C66;--line:#3A4558;--ink:#F3F4F6;--mute:#AAB4C3;
+  --we:#4D5566;--we-ink:#E6E9EF;--hol-ink:#F2A9AE;
+  --CP:#E47D63;--RTT:#54B8A0;--SS:#E9B052;--CP-ink:#202736;--RTT-ink:#202736;--SS-ink:#202736;--X:#AAB4C3;--X-ink:#202736;
+  --accent:#E47D63;--ring:rgba(228,125,99,.45)}
+
+/* ===== 2. BASE ===== */
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip;-webkit-font-smoothing:antialiased}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.wrap{max-width:1440px;margin:0 auto;padding:0 20px}
+
+/* ===== 3. EN-TÊTE : titre, thèmes, vues, période, sauvegarde ===== */
+header{padding:36px 0 8px}
+.top{display:flex;flex-wrap:wrap;align-items:center;gap:16px 24px;justify-content:space-between}
+h1{font-size:clamp(30px,4.4vw,42px);line-height:1.1;margin:0;font-weight:700;letter-spacing:-.02em}
+.yearnav{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.skins{display:flex;gap:8px;margin-right:8px;padding:4px;border:1px solid var(--line);border-radius:999px;background:var(--card)}
+.skins button{width:34px;height:34px;border-radius:50%;border:0;padding:0;background:linear-gradient(135deg,var(--a) 50%,var(--b) 50%);box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);transition:transform .15s}
+.skins button:hover{transform:scale(1.06)}
+.skins button[aria-pressed=true]{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--ink)}
+.period{display:flex;align-items:center;gap:4px}
+.period button{width:36px;height:36px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:18px}
+.period button:hover{background:var(--cell-hover)}
+.period span{min-width:7.5em;text-align:center;font-weight:600;font-size:15px}
+.status{display:flex;align-items:center;margin-top:6px;font-size:13px}
+.save{display:inline-flex;align-items:center;gap:6px}
+.save::before{content:'';width:7px;height:7px;border-radius:50%;background:var(--RTT)}
+/* bouton « Sauvegarde » et son panneau */
+.savewrap{position:relative}
+.savebtn{display:inline-flex;align-items:center;gap:8px;border:1px solid transparent;background:none;padding:4px 10px;margin-left:-10px;border-radius:10px;min-height:32px;font-size:13px;color:var(--mute)}
+.savebtn:hover,.savebtn[aria-expanded=true]{background:var(--card);border-color:var(--line);color:var(--ink)}
+.savebtn .chev{width:7px;height:7px;border-width:1.6px;border-color:currentColor;margin-left:2px}
+.savebtn[aria-expanded=true] .chev{transform:rotate(-135deg) translate(-2px,-2px)}
+.savepanel{position:absolute;z-index:30;top:calc(100% + 6px);left:-10px;width:380px;max-width:calc(100vw - 24px);background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 36px rgba(0,0,0,.16);padding:14px;display:flex;flex-direction:column;gap:10px;font-size:13px}
+.savepanel [hidden],.savepanel[hidden]{display:none!important}
+.sp-title{font-weight:600}
+.sp-note{color:var(--mute)}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.modes button{display:flex;flex-direction:column;align-items:center;gap:6px;padding:12px 6px 10px;border:1px solid var(--line);border-radius:12px;background:var(--card);color:var(--ink);font-size:13px;font-weight:600;text-align:center;line-height:1.2}
+.modes svg{width:34px;height:34px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;color:var(--mute)}
+.modes button:hover:not(:disabled){background:var(--cell-hover)}
+.modes button[aria-checked=true]{border-color:var(--RTT);box-shadow:0 0 0 1px var(--RTT) inset;background:color-mix(in srgb,var(--RTT) 9%,var(--card))}
+.modes button[aria-checked=true] svg{color:var(--RTT)}
+.modes button[aria-disabled]{opacity:.5}
+.modes small{color:var(--mute);font-size:11px;font-weight:400}
+.sp-hint{color:var(--mute);font-size:12px;min-height:1em}
+.sp-detail{display:flex;flex-wrap:wrap;align-items:center;gap:0 14px;padding:0 2px}
+#linkFile.on,#ghEdit.on{color:var(--ink);text-decoration:none;font-weight:600;cursor:default}
+#ghForm{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+#ghForm label{display:flex;flex-direction:column;gap:3px;color:var(--mute);font-size:12px}
+#ghForm label.wide{grid-column:1/-1}
+#ghForm input{font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;min-width:0}
+#ghForm .row{grid-column:1/-1;display:flex;align-items:center;gap:14px}
+#odBox{gap:8px 12px}
+#odBox label{display:flex;flex-direction:column;gap:3px;color:var(--mute);font-size:12px;flex:1 1 100%}
+#odBox input{font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+#odLogin.on{background:none;color:var(--ink);padding:0;min-height:0;cursor:default}
+#ghForm button.go,#odBox button.go{min-height:34px;padding:0 14px;border-radius:10px;border:0;background:var(--RTT);color:#fff;font-weight:600}
+.sp-sep{border-top:1px solid var(--line);padding-top:10px;color:var(--mute);font-size:12px}
+.sp-json{display:flex;gap:8px}
+.sp-json button{flex:1;min-height:34px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--ink);font-weight:500;font-size:13px}
+.sp-json button:hover{background:var(--cell-hover)}
+.link{border:0;background:none;padding:0;color:var(--mute);text-decoration:underline;text-underline-offset:3px;font-size:13px;min-height:32px}
+.link:hover{color:var(--ink)}
+
+/* ===== 4. BOUTONS GROUPÉS (vues, types, durées) ===== */
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{min-height:42px;padding:0 14px;border-radius:12px;border:1px solid var(--line);background:var(--card);display:flex;align-items:center;gap:8px;font-weight:500;font-size:15px;transition:background .15s,border-color .15s,color .15s}
+.seg button:hover{border-color:color-mix(in srgb,var(--c,var(--ink)) 45%,var(--line));background:color-mix(in srgb,var(--c,var(--ink)) 7%,var(--card))}
+.seg button[aria-pressed=true]{background:var(--c,var(--ink));color:var(--ci,var(--bg));border-color:var(--c,var(--ink))}
+.views button{min-height:36px;padding:0 12px;font-size:14px}
+.views button[aria-pressed=true],#durs button[aria-pressed=true]{--c:var(--ink);--ci:var(--bg)}
+/* barre unique (types de congé, durées) */
+.seg.joined{gap:2px;padding:3px;border:1px solid var(--line);border-radius:14px;background:var(--card)}
+.seg.joined button{border:0;min-height:38px;border-radius:10px;background:transparent;padding:0 12px}
+.seg.joined button:hover{background:color-mix(in srgb,var(--c,var(--ink)) 8%,transparent)}
+.seg.joined button[aria-pressed=true]{background:var(--c,var(--ink));color:var(--ci,var(--bg))}
+.dot{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none}
+.seg button[aria-pressed=true] .dot{background:var(--ci)}
+.dot.clear{background:transparent;border:1.5px solid var(--c)}
+.seg button[aria-pressed=true] .dot.clear{background:transparent;border-color:var(--ci)}
+
+/* ===== 5. BARRE D'OUTILS (collée en haut) ===== */
+.tools{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);padding:14px 0;border-bottom:1px solid var(--line)}
+.tools .wrap{display:flex;flex-wrap:wrap;gap:10px 18px;align-items:center}
+.acts{margin-left:auto;gap:4px}
+.acts button{min-width:42px;justify-content:center;gap:6px;background:transparent;color:var(--mute)}
+.acts button svg{width:20px;height:20px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
+.acts button:hover:not(:disabled){color:var(--ink);background:var(--card);border-color:var(--line)}
+.acts button:disabled{opacity:.45;cursor:default}
+#raz span:empty{display:none}
+#raz.armed{background:var(--hol-ink);border-color:var(--hol-ink);color:#fff;font-size:14px;font-weight:600}
+.legend{display:flex;flex-wrap:wrap;flex-basis:100%;gap:4px 18px;font-size:12px;color:var(--mute)}
+.legend span{display:flex;align-items:center;gap:8px}
+.legend .sw{width:14px;height:14px;border-radius:4px;display:inline-block;position:relative}
+.legend .sw.hd{border:1px solid var(--line)}
+.legend .sw.hd::after{content:'';position:absolute;top:3px;right:3px;width:6px;height:6px;border-radius:50%;background:var(--hol-ink)}
+.legend .hint{flex-basis:100%;font-size:13px}
+
+/* ===== 6. CALENDRIER ===== */
+.months{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:28px;user-select:none;-webkit-user-select:none}
+.month h2{font-size:15px;font-weight:600;margin:0 0 8px;padding-bottom:8px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:baseline;letter-spacing:-.01em}
+.month h2 span{font-size:12px;color:var(--mute);font-weight:500}
+.grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px}
+.dow{font-size:11px;color:var(--mute);text-align:center;font-weight:500;padding-bottom:2px}
+.dow.wk{color:var(--we-ink);font-weight:700}
+.empty{visibility:hidden}
+/* une case = un jour (bouton .d) */
+.d{aspect-ratio:1;border-radius:10px;border:0;background:transparent;color:var(--ink);font-size:13px;font-weight:500;display:grid;place-items:center;position:relative;padding:0;font-variant-numeric:tabular-nums;transition:background .15s,transform .15s,box-shadow .15s}
+.d:not(.we):not(.hol):not(.set):hover{background:var(--cell-hover)}
+.d.we,.d.hol{background:var(--we);color:var(--we-ink);cursor:default;font-weight:600}
+.d.hol::after{content:'';position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--hol-ink)}
+.d.bridge{color:var(--ink)}                       /* pont : fond teinté posé par le script */
+.d.today:not(.set){box-shadow:inset 0 0 0 1.5px var(--ink)}
+.d.set{font-weight:700;box-shadow:0 1px 2px rgba(0,0,0,.08)}   /* congé posé : couleur posée par le script */
+.d.set:hover{transform:translateY(-1px);box-shadow:0 3px 8px rgba(0,0,0,.12)}
+.d.set.today{box-shadow:0 0 0 2px var(--card),0 0 0 3.5px var(--ink)}
+.d.set.hol::after{background:var(--card);box-shadow:0 0 0 1.5px var(--hol-ink)}
+.d.pre{box-shadow:0 0 0 2px var(--card),0 0 0 4px var(--accent);transform:scale(1.04);z-index:1}  /* sélection en cours */
+
+/* ===== 7. VUES : trimestre, mois, frise ===== */
+.months.three{grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:32px 36px}
+.months.three .d{font-size:15px}
+.months.one{grid-template-columns:minmax(0,1fr);gap:32px 36px}
+.months.one .grid{gap:6px}
+.months.one .dow{font-size:13px;text-align:left;padding-left:10px}
+.months.one .d{aspect-ratio:auto;min-height:88px;place-items:start;align-content:start;justify-items:start;padding:10px;text-align:left;gap:4px;font-size:16px}
+.months.one .d small{font-size:12px;font-weight:600;line-height:1.25;opacity:.9}
+.months.fr{display:block}
+.frise{overflow-x:auto;padding-bottom:6px}
+.frise .fg{display:grid;grid-template-columns:96px repeat(31,minmax(26px,1fr));gap:3px;min-width:1000px;align-items:center}
+.frise .ml{font-size:13px;font-weight:600;position:sticky;left:0;background:var(--bg);z-index:1;padding-right:8px}
+.frise .hd{font-size:11px;color:var(--mute);text-align:center}
+.frise .d{aspect-ratio:auto;height:32px;border-radius:7px;font-size:11px}
+.frise .d.hol::after{top:2px;right:2px;width:5px;height:5px}
+
+/* ===== 8. MISE EN PAGE : calendrier + colonne latérale ===== */
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:28px;align-items:start;padding-top:24px;padding-bottom:48px}
+.side{position:sticky;top:var(--th,96px);max-height:calc(100vh - var(--th,96px) - 12px);overflow-y:auto;overflow-x:hidden;display:grid;gap:20px;padding-bottom:8px;font-size:13px;scrollbar-width:thin}
+/* compteurs */
+.stats{display:flex;flex-direction:column;gap:14px}
+.stat{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"lab big" "bar bar" "sub sub";align-items:baseline;gap:4px 8px}
+.stat + .stat{padding-top:12px;border-top:1px solid var(--line)}
+.stat .lab{grid-area:lab;display:flex;align-items:center;gap:8px;font-weight:500}
+.stat .big{grid-area:big;font-size:18px;font-weight:700;line-height:1.15;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.stat .big small{font-size:12px;color:var(--mute);font-weight:500;letter-spacing:0}
+.stat .big.over{color:var(--hol-ink)}
+.stat .bar{grid-area:bar;height:4px;margin-top:2px;border-radius:3px;background:var(--line);overflow:hidden}
+.stat .bar i{display:block;height:100%;background:var(--c);border-radius:3px}
+.stat .sub{grid-area:sub;font-size:12px;color:var(--mute);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center;margin-top:2px}
+.stat input{width:50px;height:26px;border-radius:8px;border:1px solid var(--line);background:var(--bg);padding:0 6px;font-size:13px}
+.stat input:focus{border-color:var(--c);outline:2px solid var(--ring);outline-offset:0}
+/* encart repliable des jours fériés */
+.fold{border-top:1px solid var(--line)}
+.fold summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px;padding:12px 0;font-weight:600;min-height:40px}
+.fold summary::-webkit-details-marker{display:none}
+.fold summary small{display:block;margin-top:2px;font-size:12px;color:var(--mute);font-weight:500}
+.chev{width:10px;height:10px;border-right:2px solid var(--mute);border-bottom:2px solid var(--mute);transform:rotate(45deg) translate(-2px,-2px);transition:transform .2s}
+.fold[open] .chev{transform:rotate(-135deg) translate(-2px,-2px)}
+.fbody{padding:0 0 8px}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:baseline;gap:8px;padding:4px 9px;border-radius:999px;background:var(--card);border:1px solid var(--line);font-size:11px}
+.chip b{font-weight:600;font-variant-numeric:tabular-nums}
+.chip i{font-style:normal;color:var(--mute)}
+.chip.wkd{background:transparent;color:var(--mute);border-style:dashed}
+.chip.past{opacity:.5}
+
+/* ===== 9. ÉCRANS MOYENS : la colonne passe sous le calendrier, compteurs en haut ===== */
+@media(max-width:960px){
+  .layout{display:flex;flex-direction:column;align-items:stretch;gap:20px}
+  .side{display:contents}
+  .stats{order:-1;flex-direction:row;flex-wrap:wrap}
+  .stat{flex:1 1 180px}
+  .stat + .stat{padding-top:0;border-top:0}
+}
+/* ===== 10. TÉLÉPHONE ===== */
+@media(max-width:600px){
+  .wrap{padding:0 14px}
+  header{padding-top:24px}
+  .yearnav{gap:6px}
+  .tools{padding:8px 0}
+  .tools .wrap{gap:6px}
+  .tools .legend{display:none}
+  .seg{gap:4px}
+  .seg button{min-height:40px;padding:0 10px;font-size:14px;gap:6px}
+  .seg.joined{flex-wrap:nowrap;overflow-x:auto;max-width:100%}
+  .seg.joined button{min-height:38px;padding:0 10px;white-space:nowrap}
+  .stats{flex-direction:column;gap:10px}
+  .stat{flex:none}
+  .stat .sub{display:none}
+  .stat .lab{font-size:12px;gap:5px}
+  .stat .lab .dot{width:8px;height:8px}
+  .stat .big{font-size:24px}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}.d.pre,.d.set:hover{transform:none}}
+</style>
+</head>
+<body>
+<header class="wrap">
+  <div class="top">
+    <h1 id="title">Mes congés</h1>
+    <div class="yearnav">
+      <div class="skins" id="skins" role="group" aria-label="Thème"></div>
+      <div class="seg views" id="views" role="group" aria-label="Vue"></div>
+      <div class="period"><button id="prev" aria-label="Période précédente">‹</button><span id="plabel"></span><button id="next" aria-label="Période suivante">›</button></div>
+    </div>
+  </div>
+  <div class="status"><div class="savewrap">
+    <button id="saveBtn" class="savebtn" aria-expanded="false" aria-controls="savePanel" title="Où enregistrer, exporter ou importer"><span class="save" id="save">Enregistré dans ce navigateur</span><span class="chev" aria-hidden="true"></span></button>
+    <div id="savePanel" class="savepanel" hidden>
+      <div class="sp-title" id="spTitle">Où enregistrer</div>
+      <div class="sp-note" id="spNote" hidden>Sur cette page, tout est enregistré dans votre compte Claude.</div>
+      <div class="modes" id="modes" role="radiogroup" aria-label="Où enregistrer" hidden>
+        <button role="radio" data-m="local" data-hint="Les données restent dans ce navigateur, sur cet ordinateur."><svg viewBox="0 0 32 32"><rect x="3" y="6" width="26" height="20" rx="3"/><path d="M3 12h26M7 9h.01M10 9h.01"/></svg>Navigateur</button>
+        <button role="radio" data-m="file" data-hint="Un fichier .json dans votre dossier OneDrive, réécrit à chaque changement."><svg viewBox="0 0 32 32"><path d="M9 25h15a6 6 0 0 0 .8-11.95A8 8 0 0 0 9.3 11.2 7 7 0 0 0 9 25z"/></svg>OneDrive<small id="fileSub" hidden>Edge ou Chrome</small></button>
+        <button role="radio" data-m="github" data-hint="Un fichier .json dans un dépôt GitHub privé, un commit par changement."><svg viewBox="0 0 32 32"><circle cx="10" cy="7" r="3"/><circle cx="10" cy="25" r="3"/><circle cx="22" cy="12" r="3"/><path d="M10 10v12M22 15c0 5-12 3-12 7"/></svg>GitHub</button>
+      </div>
+      <div class="sp-hint" id="spHint" hidden></div>
+      <div class="sp-detail" id="odBox" hidden><button id="odLogin" class="go">Se connecter avec Microsoft</button><label id="odPathBox">Fichier <input id="odPath" placeholder="PERSO/Mes congés/mes-conges.json"></label><button id="odOff" class="link" hidden>Se déconnecter</button></div>
+      <div class="sp-detail" id="linkBox" hidden><button id="linkFile" class="link">Choisir le fichier…</button><button id="unlinkFile" class="link" hidden>Délier</button></div>
+      <div class="sp-detail" id="ghBox" hidden><button id="ghEdit" class="link">Configurer GitHub</button></div>
+      <form id="ghForm" hidden autocomplete="off">
+        <label class="wide">Dépôt<input id="ghRepo" placeholder="moi/mes-conges" required></label>
+        <label>Fichier<input id="ghPath" placeholder="conges.json"></label>
+        <label>Branche<input id="ghBranch" placeholder="main"></label>
+        <label class="wide">Jeton<input id="ghToken" type="password" placeholder="github_pat_…" required></label>
+        <div class="row"><button class="go" type="submit">Connecter</button><button class="link" type="button" id="ghCancel">Annuler</button><a class="link" href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener" title="Jeton « fine-grained » : accès à ce seul dépôt, droit Contents en lecture et écriture">Créer un jeton</a></div>
+      </form>
+      <div class="sp-sep">Copie manuelle</div>
+      <div class="sp-json"><button id="saveJson">Exporter (.json)</button><button id="loadJson">Importer (.json)</button><input type="file" id="fileJson" accept=".json,application/json" hidden></div>
+    </div>
+  </div></div>
+</header>
+
+<div class="tools">
+  <div class="wrap">
+    <div class="seg joined" id="types" role="group" aria-label="Type de congé"></div>
+    <div class="seg joined" id="durs" role="group" aria-label="Durée"></div>
+    <div class="seg acts">
+      <button id="undo" disabled title="Annuler (Ctrl+Z)" aria-label="Annuler"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+      <button id="raz" title="Remettre l'année à zéro" aria-label="Remettre l'année à zéro"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span></span></button>
+    </div>
+    <div class="legend">
+      <span><i class="sw" style="background:var(--we)"></i>Week-end</span>
+      <span><i class="sw hd" style="background:var(--we)"></i>Férié</span>
+      <span><i class="sw" style="background:color-mix(in srgb,var(--CP) 32%,var(--we))"></i>Pont</span>
+      <span class="hint">Cliquer ou glisser pour poser, recliquer pour retirer</span>
+    </div>
+  </div>
+</div>
+
+<div class="wrap layout">
+  <main><div class="months" id="months"></div></main>
+  <aside class="side" aria-label="Tableau de bord">
+    <div class="stats" id="stats"></div>
+    <details class="fold" id="foldHols">
+      <summary><span id="holtitle">Jours fériés</span><span class="chev" aria-hidden="true"></span></summary>
+      <div class="fbody"><div class="chips" id="hols"></div></div>
+    </details>
+  </aside>
+</div>
+
+<script>
+{
+// Dans la popup de connexion Microsoft, la page ne sert qu'à recevoir le code : on n'affiche rien.
+if(window.opener&&/[#&](code|error)=/.test(location.hash)&&/state=/.test(location.hash))throw new Error('popup de connexion');
+/* ===================================================================
+   1. RÉGLAGES ET ÉTAT
+   =================================================================== */
+const TYPES=[{k:'CP',n:'Congé payé'},{k:'RTT',n:'RTT'},{k:'SS',n:'Sans solde'},{k:'X',n:'Effacer'}];
+const DURS=[{k:'day',n:'Journée'},{k:'am',n:'Matin'},{k:'pm',n:'Après-midi'}];
+const VIEWS=[{k:'annee',n:'Année'},{k:'trimestre',n:'Trimestre'},{k:'mois',n:'Mois'},{k:'frise',n:'Frise'}];
+const SKINS=[{k:'vibrant',n:'Warm & Vibrant',a:'#D96C52',b:'#36A58A'},{k:'ocean',n:'Ocean',a:'#3978C6',b:'#29A6A1'},{k:'nature',n:'Nature',a:'#B96F4E',b:'#4F9475'},{k:'midnight',n:'Midnight',a:'#202736',b:'#E47D63'}];
+const MONTHS=['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
+const ABBR=['Janv.','Févr.','Mars','Avr.','Mai','Juin','Juil.','Août','Sept.','Oct.','Nov.','Déc.'];
+const WEEKDAYS=['dim.','lun.','mar.','mer.','jeu.','ven.','sam.'];
+const LABEL={CP:'congé payé',RTT:'RTT',SS:'sans solde'};   // infobulles
+const SHORT={CP:'CP',RTT:'RTT',SS:'Sans solde'};           // texte dans les cases (vue Mois)
+const DEF={CP:25,RTT:11};                                  // droits par défaut d'une nouvelle année
+const LKEY='conges-simple-v1';                             // clé de sauvegarde dans le navigateur
+
+const $=id=>document.getElementById(id);
+const pad=n=>String(n).padStart(2,'0');
+const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());   // date locale "AAAA-MM-JJ"
+const fmt=n=>String(n).replace('.',',');
+const pref=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}};
+let mode='local';   // sauvegarde : 'local' | 'file' | 'github' (voir sections 10 à 12)
+const now=new Date();
+const todayIso=iso(now);
+
+let year=now.getMonth()>=10?now.getFullYear()+1:now.getFullYear();   // à partir de novembre, on prépare l'année suivante
+let tool='CP',dur='day';    // outil choisi dans la barre
+let store={};               // toutes les données (voir le format en tête du fichier)
+let undoStack=[];
+let db=null,uid=null,remoteLoaded={};   // sauvegarde en ligne (page publiée sur Claude)
+
+try{store=JSON.parse(localStorage.getItem(LKEY)||'{}')||{}}catch(e){store={}}
+const Y=y=>store[y]||(store[y]={totals:{...DEF},days:{}});
+
+/* ===================================================================
+   2. JOURS FÉRIÉS FRANÇAIS
+   =================================================================== */
+function easter(y){const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451),mo=Math.floor((h+l-7*m+114)/31),da=((h+l-7*m+114)%31)+1;return new Date(y,mo-1,da)}
+function holidays(y){
+  const e=easter(y),add=n=>{const d=new Date(e);d.setDate(d.getDate()+n);return d};
+  return [[new Date(y,0,1),'Jour de l\'an'],[add(1),'Lundi de Pâques'],[new Date(y,4,1),'Fête du travail'],[new Date(y,4,8),'Victoire 1945'],[add(39),'Ascension'],[add(50),'Lundi de Pentecôte'],[new Date(y,6,14),'Fête nationale'],[new Date(y,7,15),'Assomption'],[new Date(y,10,1),'Toussaint'],[new Date(y,10,11),'Armistice'],[new Date(y,11,25),'Noël']]
+    .sort((a,b)=>a[0]-b[0]);
+}
+let HOL=new Map();   // "AAAA-MM-JJ" -> nom du férié, pour l'année affichée
+const isWeekend=d=>d.getDay()===0||d.getDay()===6;
+const isOff=d=>isWeekend(d)||HOL.has(iso(d));
+
+/* ===================================================================
+   3. THÈMES ET VUES
+   =================================================================== */
+let skin=pref('conges-skin')||'vibrant';
+if(!SKINS.some(t=>t.k===skin))skin='vibrant';
+function setSkin(k,fromRemote){
+  skin=k;document.documentElement.dataset.skin=k;pref('conges-skin',k);
+  if(!fromRemote&&db&&uid)db.doc(`data/users/${uid}/prefs`).set({skin:k}).catch(()=>{});
+  $('skins').innerHTML=SKINS.map(t=>`<button data-s="${t.k}" title="${t.n}" aria-label="Thème ${t.n}" aria-pressed="${skin===t.k}" style="--a:${t.a};--b:${t.b}"></button>`).join('');
+}
+$('skins').addEventListener('click',e=>{const b=e.target.closest('button');if(b)setSkin(b.dataset.s)});
+setSkin(skin);
+
+let view=pref('conges-view')||'annee';
+if(!VIEWS.some(v=>v.k===view))view='annee';
+let pm=year===now.getFullYear()?now.getMonth():0;   // mois affiché en vue Mois / Trimestre
+$('views').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;view=b.dataset.v;pref('conges-view',view);render()});
+// Flèches : changent d'année (Année, Frise), de mois (Mois) ou de trimestre
+function shift(dir){
+  if(view==='annee'||view==='frise')year+=dir;
+  else{
+    let m=(view==='trimestre'?pm-pm%3:pm)+dir*(view==='mois'?1:3);
+    if(m<0){m+=12;year--}else if(m>11){m-=12;year++}
+    pm=m;
+  }
+  render();loadRemote(year);
+}
+
+/* ===================================================================
+   4. AFFICHAGE
+   =================================================================== */
+function renderBars(){
+  $('views').innerHTML=VIEWS.map(v=>`<button data-v="${v.k}" aria-pressed="${view===v.k}">${v.n}</button>`).join('');
+  $('types').innerHTML=TYPES.map(t=>`<button data-t="${t.k}" aria-pressed="${tool===t.k}" style="--c:var(--${t.k});--ci:var(--${t.k}-ink)"><span class="dot${t.k==='X'?' clear':''}"></span>${t.n}</button>`).join('');
+  $('durs').innerHTML=DURS.map(t=>`<button data-u="${t.k}" aria-pressed="${dur===t.k}">${t.n}</button>`).join('');
+}
+
+// Jours posés par type (une demi-journée compte 0,5)
+function count(y){
+  const c={CP:0,RTT:0,SS:0};
+  for(const v of Object.values(Y(y).days)){if(v.am)c[v.am]+=.5;if(v.pm)c[v.pm]+=.5}
+  return c;
+}
+function renderStats(){
+  const c=count(year),t=Y(year).totals;
+  const line=(k,lab)=>{
+    if(k==='SS')return `<div class="stat" style="--c:var(--SS)"><div class="lab"><span class="dot"></span>${lab}</div><div class="big">${fmt(c.SS)} <small>j</small></div></div>`;
+    const left=t[k]-c[k],pc=t[k]?Math.min(100,c[k]/t[k]*100):0;
+    return `<div class="stat" style="--c:var(--${k})"><div class="lab"><span class="dot"></span>${lab}</div><div class="big${left<0?' over':''}">${fmt(left)} <small>/ ${fmt(t[k])}</small></div>`
+      +`<div class="sub">${fmt(c[k])} posé${c[k]>1?'s':''} · droits <input type="number" step="0.5" min="0" id="tot-${k}" value="${t[k]}" aria-label="Droits ${lab} pour ${year}"></div><div class="bar"><i style="width:${pc}%"></i></div></div>`;
+  };
+  $('stats').innerHTML=line('CP','CP restants')+line('RTT','RTT restants')+line('SS','Sans solde');
+}
+
+// Pont : week-end ou férié encadré par des congés. Renvoie le type à utiliser pour la teinte, sinon null.
+function bridgeType(d){
+  const days=Y(year).days,step=n=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+  let before=null,after=null;
+  for(let i=1;i<15;i++){const x=step(-i);if(!isOff(x)){const v=days[iso(x)];before=v&&v.pm;break}}
+  for(let i=1;i<15;i++){const x=step(i);if(!isOff(x)){const v=days[iso(x)];after=v&&v.am;break}}
+  return before&&after?before:null;
+}
+// Couleur d'un jour posé (dégradé en diagonale si matin et après-midi diffèrent)
+function setStyle(v){
+  const a=v.am?`var(--${v.am})`:'var(--cell)',p=v.pm?`var(--${v.pm})`:'var(--cell)';
+  if(a===p)return `background:${a};color:var(--${v.am}-ink)`;
+  return `background:linear-gradient(135deg,${a} 50%,${p} 50%);color:var(--ink);text-shadow:0 0 3px var(--card),0 0 3px var(--card)`;
+}
+// Une case du calendrier. mode 'big' (vue Mois) : affiche aussi le type et le nom du férié.
+function cell(d,mode){
+  const k=iso(d),v=Y(year).days[k],i=d.getDate();
+  const hol=HOL.get(k),we=isWeekend(d),set=!!(v&&(v.am||v.pm));
+  const br=(hol||we)&&!set?bridgeType(d):null;
+  const cls=['d',hol&&'hol',we&&'we',br&&'bridge',k===todayIso&&'today',set&&'set'].filter(Boolean).join(' ');
+  const tip=[hol,br&&'pont',
+    set&&v.am===v.pm&&LABEL[v.am]+' (journée)',
+    set&&v.am!==v.pm&&v.am&&'matin '+LABEL[v.am],
+    set&&v.am!==v.pm&&v.pm&&'après-midi '+LABEL[v.pm]].filter(Boolean).join(' · ');
+  let inner=String(i);
+  if(mode==='big'){
+    const t=set?(v.am===v.pm?SHORT[v.am]:[v.am&&SHORT[v.am]+' matin',v.pm&&SHORT[v.pm]+' aprèm'].filter(Boolean).join(' · ')):'';
+    inner=`<span>${i}</span>`+[t,hol].filter(Boolean).map(x=>`<small>${x}</small>`).join('');
+  }
+  const style=br?`background:color-mix(in srgb,var(--${br}) 32%,var(--we))`:set?setStyle(v):'';
+  return `<button class="${cls}" data-d="${k}"${hol||we?' tabindex="-1" aria-disabled="true"':''} title="${tip}" aria-label="${i} ${MONTHS[d.getMonth()]}${tip?', '+tip:''}" style="${style}">${inner}</button>`;
+}
+function usedIn(m){let u=0;for(const [k,v] of Object.entries(Y(year).days))if(+k.slice(5,7)===m+1)u+=(v.am?.5:0)+(v.pm?.5:0);return u}
+function monthBlock(m,mode){
+  const n=new Date(year,m+1,0).getDate(),offset=(new Date(year,m,1).getDay()+6)%7,u=usedIn(m);
+  const names=mode==='big'?['Lun','Mar','Mer','Jeu','Ven','Sam','Dim']:'LMMJVSD'.split('');
+  let cells=names.map((x,j)=>`<div class="dow${j>4?' wk':''}">${x}</div>`).join('')+'<div class="empty"></div>'.repeat(offset);
+  for(let i=1;i<=n;i++)cells+=cell(new Date(year,m,i),mode);
+  return `<section class="month"><h2>${MONTHS[m]}<span>${u?fmt(u)+' j':''}</span></h2><div class="grid">${cells}</div></section>`;
+}
+function renderCalendar(){
+  const el=$('months'),q=pm-pm%3;let h='';
+  if(view==='frise'){
+    h='<div class="frise"><div class="fg"><div></div>';
+    for(let i=1;i<=31;i++)h+=`<div class="hd">${i}</div>`;
+    for(let m=0;m<12;m++){
+      const n=new Date(year,m+1,0).getDate();
+      h+=`<div class="ml">${ABBR[m]}</div>`;
+      for(let i=1;i<=31;i++)h+=i<=n?cell(new Date(year,m,i)):'<div></div>';
+    }
+    h+='</div></div>';el.className='months fr';
+  }else if(view==='mois'){h=monthBlock(pm,'big');el.className='months one'}
+  else if(view==='trimestre'){for(let m=q;m<q+3;m++)h+=monthBlock(m);el.className='months three'}
+  else{for(let m=0;m<12;m++)h+=monthBlock(m);el.className='months'}
+  el.innerHTML=h;
+  $('plabel').textContent=view==='mois'?MONTHS[pm]+' '+year:view==='trimestre'?`T${q/3+1} ${year}`:String(year);
+}
+function renderHolidays(){
+  const hs=holidays(year),weekdays=hs.filter(([d])=>!isWeekend(d)).length;
+  $('holtitle').innerHTML=`Jours fériés<small>${weekdays} en semaine</small>`;
+  $('hols').innerHTML=hs.map(([d,n])=>{const w=isWeekend(d);
+    return `<span class="chip${w?' wkd':''}${iso(d)<todayIso?' past':''}" title="${w?'Tombe un week-end':'Jour chômé en semaine'}"><b>${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()].toLowerCase()}</b>${n}${w?'<i>week-end</i>':''}</span>`}).join('');
+}
+function render(){
+  HOL=new Map(holidays(year).map(([d,n])=>[iso(d),n]));
+  $('title').textContent='Mes congés '+year;
+  renderBars();renderStats();renderCalendar();renderHolidays();
+  $('undo').disabled=!undoStack.length;
+}
+
+/* ===================================================================
+   5. POSER / RETIRER DES JOURS
+   =================================================================== */
+function apply(keys){
+  const y=Y(year),before=JSON.stringify(y.days),halves=dur==='day'?['am','pm']:[dur];
+  let t=tool;
+  // un seul jour déjà posé à l'identique : on le retire
+  if(keys.length===1&&t!=='X'){const v=y.days[keys[0]];if(v&&halves.every(h=>v[h]===t))t='X'}
+  for(const k of keys){
+    const v={...(y.days[k]||{})};
+    for(const h of halves)v[h]=t==='X'?null:t;
+    if(!v.am&&!v.pm)delete y.days[k];else y.days[k]={am:v.am||null,pm:v.pm||null};
+  }
+  if(JSON.stringify(y.days)!==before){undoStack.push({year,days:before});if(undoStack.length>50)undoStack.shift();save()}
+  render();
+}
+// Jours ouvrés entre deux dates (dans n'importe quel ordre)
+function rangeKeys(a,b){
+  let d1=new Date(a+'T12:00'),d2=new Date(b+'T12:00');
+  if(d1>d2)[d1,d2]=[d2,d1];
+  const out=[];
+  for(const d=new Date(d1);d<=d2;d.setDate(d.getDate()+1))if(!isOff(d))out.push(iso(d));
+  return out;
+}
+function undo(){
+  const u=undoStack.pop();if(!u)return;
+  year=u.year;Y(year).days=JSON.parse(u.days);save();render();
+}
+
+/* ===================================================================
+   6. SÉLECTION : glisser à la souris, toucher au doigt, Entrée au clavier
+   =================================================================== */
+const cal=$('months');
+let dragStart=null,dragEnd=null,lastPointer='';
+const dayFrom=el=>{const b=el&&el.closest&&el.closest('.d');return b&&!b.classList.contains('we')&&!b.classList.contains('hol')?b.dataset.d:null};
+function preview(){
+  cal.querySelectorAll('.pre').forEach(e=>e.classList.remove('pre'));
+  if(dragStart)for(const k of rangeKeys(dragStart,dragEnd))cal.querySelector(`[data-d="${k}"]`)?.classList.add('pre');
+}
+addEventListener('pointerdown',e=>{lastPointer=e.pointerType},true);
+cal.addEventListener('pointerdown',e=>{
+  const k=dayFrom(e.target);
+  if(k&&e.pointerType==='mouse'){e.preventDefault();dragStart=dragEnd=k;preview()}
+});
+addEventListener('pointermove',e=>{
+  if(!dragStart)return;
+  const k=dayFrom(document.elementFromPoint(e.clientX,e.clientY));
+  if(k&&k!==dragEnd){dragEnd=k;preview()}
+});
+addEventListener('pointerup',()=>{
+  if(!dragStart)return;
+  const keys=rangeKeys(dragStart,dragEnd);dragStart=dragEnd=null;apply(keys);
+});
+cal.addEventListener('click',e=>{
+  if(lastPointer==='mouse'&&e.detail!==0)return;   // la souris est gérée ci-dessus
+  const k=dayFrom(e.target);if(k)apply([k]);
+});
+
+/* ===================================================================
+   7. BOUTONS ET RACCOURCIS
+   =================================================================== */
+$('types').addEventListener('click',e=>{const b=e.target.closest('button');if(b){tool=b.dataset.t;renderBars()}});
+$('durs').addEventListener('click',e=>{const b=e.target.closest('button');if(b){dur=b.dataset.u;renderBars()}});
+$('stats').addEventListener('change',e=>{   // modification des droits
+  const m=e.target.id.match(/^tot-(\w+)$/),v=parseFloat(e.target.value);
+  if(!m||isNaN(v)||v<0)return;
+  Y(year).totals[m[1]]=v;save();renderStats();
+});
+$('prev').addEventListener('click',()=>shift(-1));
+$('next').addEventListener('click',()=>shift(1));
+$('undo').addEventListener('click',undo);
+// RAZ en deux clics : efface les congés de l'année affichée (droits conservés), annulable
+const raz=$('raz');let razArmed=false;
+function disarm(){razArmed=false;raz.classList.remove('armed');raz.lastElementChild.textContent=''}
+raz.addEventListener('click',()=>{
+  if(!razArmed){razArmed=true;raz.classList.add('armed');raz.lastElementChild.textContent=`Tout effacer en ${year} ?`;return}
+  disarm();const y=Y(year);
+  if(Object.keys(y.days).length){undoStack.push({year,days:JSON.stringify(y.days)});y.days={};save();render()}
+});
+raz.addEventListener('blur',disarm);
+addEventListener('keydown',e=>{
+  if(e.key==='Escape')disarm();
+  if((e.ctrlKey||e.metaKey)&&e.key==='z'&&document.activeElement.tagName!=='INPUT'){e.preventDefault();undo()}
+});
+// Encart des fériés : ouvert ou fermé selon la dernière fois
+const fold=$('foldHols');
+if(pref('conges-foldHols'))fold.open=pref('conges-foldHols')==='1';
+fold.addEventListener('toggle',()=>pref('conges-foldHols',fold.open?'1':'0'));
+// La colonne latérale se cale sous la barre d'outils
+new ResizeObserver(()=>document.documentElement.style.setProperty('--th',document.querySelector('.tools').offsetHeight+16+'px')).observe(document.querySelector('.tools'));
+
+/* ===================================================================
+   8. SAUVEGARDE : toujours dans le navigateur, et dans le compte Claude si la page est publiée
+   =================================================================== */
+let saveTimer=null;
+function save(){
+  try{localStorage.setItem(LKEY,JSON.stringify(store))}catch(e){}
+  if(mode==='file'){if(odCan)writeOd();else writeLinked()}
+  if(mode==='github')writeGithub();
+  if(!db||!uid||!remoteLoaded[year])return;
+  clearTimeout(saveTimer);const y=year;
+  $('save').textContent='Enregistrement…';
+  saveTimer=setTimeout(async()=>{
+    try{await db.doc(`data/users/${uid}/y${y}`).set(JSON.parse(JSON.stringify(Y(y))));$('save').textContent='Enregistré'}
+    catch(e){$('save').textContent='Hors ligne : enregistré sur cet appareil'}
+  },400);
+}
+async function loadRemote(y){
+  if(!db||!uid||remoteLoaded[y])return;
+  try{
+    const snap=await db.doc(`data/users/${uid}/y${y}`).get();
+    if(snap.exists){const d=snap.data();store[y]={totals:{...DEF,...(d.totals||{})},days:{...(d.days||{})}};try{localStorage.setItem(LKEY,JSON.stringify(store))}catch(e){}}
+    else if(snap.metadata&&snap.metadata.fromCache)return;   // pas encore de réponse fiable
+    remoteLoaded[y]=true;
+    if(!snap.exists&&Object.keys(Y(y).days).length)save();   // première fois : on envoie ce qui est déjà dans le navigateur
+    if(y===year){render();$('save').textContent='Enregistré'}
+  }catch(e){$('save').textContent='Hors ligne : enregistré sur cet appareil'}
+}
+(async()=>{
+  if(!window.claude||!window.claude.use)return;   // fichier ouvert en local : navigateur seulement
+  try{
+    const [d,u]=await Promise.all([claude.use('db'),claude.use('user')]);
+    if(!d||!u)return;
+    const id=await u.id();if(!id)return;
+    db=d;uid=id;$('save').textContent='Chargement…';loadRemote(year);
+    try{const ps=await db.doc(`data/users/${uid}/prefs`).get();const sk=ps.exists&&ps.data().skin;if(sk&&sk!==skin&&SKINS.some(t=>t.k===sk))setSkin(sk,true)}catch(e){}
+  }catch(e){}
+})();
+
+/* ===================================================================
+   9. FICHIER JSON : enregistrer / charger
+   =================================================================== */
+let flashTimer=null;
+function setBase(t){const el=$('save');if(el.dataset.prev!==undefined)el.dataset.prev=t;else el.textContent=t}   // statut habituel
+function flash(msg){   // message temporaire à la place du statut
+  const el=$('save');el.dataset.prev=el.dataset.prev||el.textContent;el.textContent=msg;
+  clearTimeout(flashTimer);flashTimer=setTimeout(()=>{el.textContent=el.dataset.prev;delete el.dataset.prev},4000);
+}
+function importText(txt){
+  const o=JSON.parse(txt),years=o.annees||o,ok=t=>['CP','RTT','SS'].includes(t)?t:null;let n=0;
+  for(const [y,v] of Object.entries(years)){
+    if(!/^\d{4}$/.test(y)||!v||typeof v.days!=='object')continue;
+    const days={};
+    for(const [k,x] of Object.entries(v.days))if(/^\d{4}-\d\d-\d\d$/.test(k)&&x)days[k]={am:ok(x.am),pm:ok(x.pm)};
+    store[y]={totals:{CP:+(v.totals&&v.totals.CP)||DEF.CP,RTT:+(v.totals&&v.totals.RTT)||DEF.RTT},days};n++;
+    remoteLoaded[y]=true;const cur=year;year=+y;save();year=cur;
+  }
+  undoStack=[];render();return n;
+}
+$('saveJson').addEventListener('click',async()=>{
+  const txt=JSON.stringify({app:'conges-simple',version:1,exporte:new Date().toISOString(),annees:store},null,2);
+  const filename=`mes-conges-${todayIso}.json`;
+  let dl=null;try{dl=window.claude&&claude.use?await claude.use('downloads'):null}catch(e){}
+  if(dl){try{await dl.save({filename,data:txt});flash('Fichier enregistré')}catch(e){flash('Enregistrement annulé')}return}
+  try{   // fichier ouvert en local : lien de téléchargement classique
+    const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download=filename;
+    document.body.appendChild(a);a.click();a.remove();flash('Fichier enregistré');
+  }catch(e){try{await navigator.clipboard.writeText(txt);flash('Téléchargement impossible : données copiées')}catch(_){flash('Téléchargement impossible ici')}}
+});
+$('loadJson').addEventListener('click',()=>$('fileJson').click());
+$('fileJson').addEventListener('change',async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const n=importText(await f.text());flash(n?`${n} année${n>1?'s':''} chargée${n>1?'s':''}`:'Aucune donnée de congés dans ce fichier')}
+  catch(err){flash('Fichier illisible')}
+});
+
+/* ===================================================================
+   10. FICHIER LIÉ (OneDrive ou autre dossier) — Edge / Chrome, page ouverte en local
+   =================================================================== */
+let fileHandle=null,writeTimer=null;
+const canLink='showSaveFilePicker' in window&&window.top===window;   // pas dans la page Claude (cadre protégé)
+// petit stockage IndexedDB pour se souvenir du fichier choisi
+function idb(mode,fn){return new Promise((ok,ko)=>{const o=indexedDB.open('conges',1);o.onupgradeneeded=()=>o.result.createObjectStore('h');
+  o.onsuccess=()=>{try{const t=o.result.transaction('h',mode),r=fn(t.objectStore('h'));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>ko(t.error)}catch(e){ko(e)}};o.onerror=()=>ko(o.error)})}
+const fileJson=()=>JSON.stringify({app:'conges-simple',version:1,exporte:new Date().toISOString(),annees:store},null,2);
+function showLink(state){   // state : 'none' | 'resume' | 'on'
+  $('linkFile').classList.toggle('on',state==='on');
+  $('linkFile').textContent=state==='on'?`✓ ${fileHandle.name}`:state==='resume'?`Reprendre ${fileHandle.name}`:'Choisir le fichier…';
+  $('unlinkFile').hidden=state==='none';
+  if(mode==='file')setBase(state==='on'?`Enregistré dans ${fileHandle.name}`:'Enregistré dans ce navigateur · fichier non lié');
+}
+function writeLinked(){
+  if(!fileHandle||$('linkFile').classList.contains('on')===false)return;
+  clearTimeout(writeTimer);
+  writeTimer=setTimeout(async()=>{
+    try{const w=await fileHandle.createWritable();await w.write(fileJson());await w.close();flash(`Enregistré dans ${fileHandle.name}`)}
+    catch(e){showLink('resume');flash('Fichier lié inaccessible : cliquez sur « Reprendre »')}
+  },500);
+}
+async function activate(){   // lit le fichier lié : s'il contient des congés on les charge, sinon on y écrit les données actuelles
+  if(await fileHandle.requestPermission({mode:'readwrite'})!=='granted'){showLink('resume');return}
+  showLink('on');
+  const txt=(await (await fileHandle.getFile()).text()).trim();
+  let n=0;if(txt){try{n=importText(txt)}catch(e){}}
+  if(!n)writeLinked();else flash(`${fileHandle.name} chargé`);
+}
+if(canLink){
+  idb('readonly',st=>st.get('file')).then(h=>{if(h){fileHandle=h;showLink('resume')}}).catch(()=>{});
+  $('linkFile').addEventListener('click',async()=>{
+    if($('linkFile').classList.contains('on'))return;
+    try{
+      if(!fileHandle||$('linkFile').classList.contains('on')){
+        fileHandle=await showSaveFilePicker({suggestedName:'mes-conges.json',types:[{description:'Données de congés',accept:{'application/json':['.json']}}]});
+        idb('readwrite',st=>st.put(fileHandle,'file')).catch(()=>{});   // si le navigateur refuse, le lien vaut pour cette session
+      }
+      await activate();
+    }catch(e){if(e.name!=='AbortError')flash('Lien impossible ici : ouvrez le fichier HTML dans Edge ou Chrome')}
+  });
+  $('unlinkFile').addEventListener('click',()=>{
+    fileHandle=null;showLink('none');flash('Fichier délié');
+    idb('readwrite',st=>st.delete('file')).catch(()=>{});
+  });
+}
+
+/* ===================================================================
+   11. GITHUB — fichier JSON dans un dépôt, via l'API (lecture puis commit à chaque changement)
+   =================================================================== */
+let gh=JSON.parse(pref('conges-github')||'null'),ghSha=null,ghOn=false,ghTimer=null;
+const ghUrl=()=>`https://api.github.com/repos/${gh.repo}/contents/${gh.path.split('/').map(encodeURIComponent).join('/')}`;
+const ghHead=()=>({Authorization:`Bearer ${gh.token}`,Accept:'application/vnd.github+json'});
+const b64=t=>{const u=new TextEncoder().encode(t);let s='';for(let i=0;i<u.length;i+=0x8000)s+=String.fromCharCode(...u.subarray(i,i+0x8000));return btoa(s)};
+const unb64=c=>new TextDecoder().decode(Uint8Array.from(atob(c.replace(/\s/g,'')),ch=>ch.charCodeAt(0)));
+function showGh(){
+  $('ghEdit').textContent=ghOn?`✓ ${gh.repo} · modifier`:gh?`Reconnecter ${gh.repo}`:'Configurer GitHub';
+  if(mode==='github')setBase(ghOn?'Enregistré sur GitHub':'Enregistré dans ce navigateur · GitHub non connecté');
+}
+async function ghGet(){   // renvoie le texte du fichier, ou '' s'il n'existe pas encore
+  const r=await fetch(`${ghUrl()}?ref=${encodeURIComponent(gh.branch)}`,{headers:ghHead(),cache:'no-store'});
+  if(r.status===404){ghSha=null;return ''}
+  if(!r.ok)throw new Error(r.status);
+  const j=await r.json();ghSha=j.sha;return unb64(j.content||'');
+}
+async function ghPut(retry=true){
+  const body={message:'Mise à jour des congés',content:b64(fileJson()),branch:gh.branch};if(ghSha)body.sha=ghSha;
+  const r=await fetch(ghUrl(),{method:'PUT',headers:{...ghHead(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if((r.status===409||r.status===422)&&retry){await ghGet();return ghPut(false)}   // fichier modifié ailleurs : on reprend sa version (sha)
+  if(!r.ok)throw new Error(r.status);
+  ghSha=(await r.json()).content.sha;
+}
+function writeGithub(){
+  if(!ghOn)return;
+  clearTimeout(ghTimer);
+  ghTimer=setTimeout(async()=>{
+    try{await ghPut();flash('Enregistré sur GitHub')}
+    catch(e){ghOn=false;showGh();flash('GitHub inaccessible : enregistré sur cet appareil')}
+  },1500);
+}
+async function ghConnect(){
+  flash('Connexion à GitHub…');
+  try{
+    const txt=(await ghGet()).trim();ghOn=true;showGh();
+    let n=0;if(txt){try{n=importText(txt)}catch(e){}}
+    clearTimeout(ghTimer);   // le chargement vient de GitHub : inutile de le réécrire
+    if(n)flash(`${gh.path} chargé depuis GitHub`);else{await ghPut();flash('Fichier créé sur GitHub')}
+  }catch(e){
+    ghOn=false;showGh();const c=+e.message;
+    flash(c===401?'GitHub : jeton refusé':c===403?'GitHub : droits insuffisants sur ce dépôt':c===404?'GitHub : dépôt introuvable':'GitHub inaccessible');
+  }
+}
+$('ghEdit').addEventListener('click',()=>{
+  if(gh&&!ghOn&&$('ghForm').hidden&&gh.token){ghConnect();return}   // « Reconnecter »
+  const f=$('ghForm');f.hidden=!f.hidden;
+  if(!f.hidden){$('ghRepo').value=gh?gh.repo:'';$('ghPath').value=gh?gh.path:'';$('ghBranch').value=gh?gh.branch:'';$('ghToken').value=gh?gh.token:'';$('ghRepo').focus()}
+});
+$('ghCancel').addEventListener('click',()=>{$('ghForm').hidden=true});
+$('ghForm').addEventListener('submit',e=>{
+  e.preventDefault();
+  const repo=$('ghRepo').value.trim().replace(/^https:\/\/github\.com\//,'').replace(/\.git$|\/$/g,'');
+  if(!/^[\w.-]+\/[\w.-]+$/.test(repo)){flash('Dépôt attendu : propriétaire/dépôt');return}
+  gh={repo,path:$('ghPath').value.trim().replace(/^\/+/,'')||'conges.json',branch:$('ghBranch').value.trim()||'main',token:$('ghToken').value.trim()};
+  pref('conges-github',JSON.stringify(gh));$('ghForm').hidden=true;ghConnect();
+});
+
+/* ===================================================================
+   13. ONEDRIVE EN LIGNE — connexion Microsoft en popup, fichier lu et écrit via Microsoft Graph
+   (seulement quand la page est en ligne : https, ou localhost pour les essais)
+   =================================================================== */
+const MS_CLIENT_ID='';   // identifiant (client) de l'inscription d'application Azure
+const MS_SCOPE='Files.ReadWrite offline_access';
+const MS_AUTH='https://login.microsoftonline.com/common/oauth2/v2.0/';
+const odCan=!!MS_CLIENT_ID&&window.top===window&&(location.protocol==='https:'||location.hostname==='localhost');
+const redirect=location.origin+location.pathname;
+let od=JSON.parse(pref('conges-onedrive')||'null')||{path:'PERSO/Mes congés/mes-conges.json'};   // {path, rt, rtExp}
+let odAT=null,odATexp=0,odOn=false,odTimer=null;
+const b64url=buf=>btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const rnd=n=>b64url(crypto.getRandomValues(new Uint8Array(n)));
+const odSession=()=>!!(od.rt&&Date.now()<od.rtExp);
+const odKeep=()=>pref('conges-onedrive',JSON.stringify(od));
+function showOd(){
+  $('odLogin').classList.toggle('on',odOn);
+  $('odLogin').textContent=odOn?`✓ OneDrive · ${od.path}`:odSession()||od.rt?'Reconnecter OneDrive':'Se connecter avec Microsoft';
+  $('odPathBox').hidden=odOn;$('odOff').hidden=!od.rt;$('odPath').value=od.path;
+  if(mode==='file')setBase(odOn?'Enregistré dans OneDrive':'Enregistré dans ce navigateur · OneDrive non connecté');
+}
+async function odToken(body){   // échange un code ou un jeton de renouvellement contre un jeton d'accès
+  const r=await fetch(MS_AUTH+'token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:MS_CLIENT_ID,scope:MS_SCOPE,...body})});
+  const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.error||r.status);
+  odAT=j.access_token;odATexp=Date.now()+(j.expires_in-120)*1000;
+  if(j.refresh_token){od.rt=j.refresh_token;if(body.grant_type==='authorization_code')od.rtExp=Date.now()+23.5*3600e3;odKeep()}
+}
+async function odAccess(){
+  if(odAT&&Date.now()<odATexp)return odAT;
+  if(!odSession())throw new Error('login');
+  await odToken({grant_type:'refresh_token',refresh_token:od.rt});return odAT;
+}
+const odUrl=()=>`https://graph.microsoft.com/v1.0/me/drive/root:/${od.path.split('/').map(encodeURIComponent).join('/')}:/content`;
+async function odGet(){
+  const r=await fetch(odUrl(),{headers:{Authorization:'Bearer '+await odAccess()},cache:'no-store'});
+  if(r.status===404)return '';if(!r.ok)throw new Error(r.status);return r.text();
+}
+async function odPut(){
+  const r=await fetch(odUrl(),{method:'PUT',headers:{Authorization:'Bearer '+await odAccess(),'Content-Type':'application/json'},body:fileJson()});
+  if(!r.ok)throw new Error(r.status);
+}
+function writeOd(){
+  if(!odOn)return;
+  clearTimeout(odTimer);
+  odTimer=setTimeout(async()=>{
+    try{await odPut();flash('Enregistré dans OneDrive')}
+    catch(e){odOn=false;showOd();flash(e.message==='login'?'Connexion OneDrive expirée : cliquez sur « Reconnecter »':'OneDrive inaccessible : enregistré sur cet appareil')}
+  },1500);
+}
+async function odConnect(){
+  flash('Connexion à OneDrive…');
+  try{
+    const txt=(await odGet()).trim();odOn=true;showOd();
+    let n=0;if(txt){try{n=importText(txt)}catch(e){}}
+    clearTimeout(odTimer);   // le chargement vient de OneDrive : inutile de le réécrire
+    if(n)flash('Chargé depuis OneDrive');else{await odPut();flash('Fichier créé dans OneDrive')}
+  }catch(e){odOn=false;showOd();flash(e.message==='login'?'Connexion OneDrive expirée : cliquez sur « Reconnecter »':'OneDrive inaccessible')}
+}
+function odPopup(w){   // ouvre la page de connexion Microsoft dans la popup et attend son retour sur cette page
+  return new Promise(async(ok,ko)=>{
+    const verifier=rnd(48),state=rnd(16);
+    const challenge=b64url(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(verifier)));
+    w.location.href=MS_AUTH+'authorize?'+new URLSearchParams({client_id:MS_CLIENT_ID,response_type:'code',redirect_uri:redirect,response_mode:'fragment',scope:MS_SCOPE,code_challenge:challenge,code_challenge_method:'S256',state,prompt:'select_account'});
+    const t=setInterval(()=>{
+      if(w.closed){clearInterval(t);ko(new Error('closed'));return}
+      let h='';try{if(w.location.origin===location.origin)h=w.location.hash}catch(e){}   // page Microsoft : illisible, on attend
+      if(!/[#&](code|error)=/.test(h))return;
+      clearInterval(t);w.close();
+      const q=new URLSearchParams(h.slice(1));
+      if(q.get('state')!==state)ko(new Error('réponse inattendue'));
+      else if(q.get('error'))ko(new Error(q.get('error_description')||q.get('error')));
+      else ok({code:q.get('code'),verifier});
+    },300);
+  });
+}
+if(odCan){
+  $('odLogin').addEventListener('click',async()=>{
+    if(odOn)return;
+    od.path=($('odPath').value.trim().replace(/^\/+/,''))||'PERSO/Mes congés/mes-conges.json';odKeep();
+    if(odSession()){odConnect();return}
+    const w=window.open('about:blank','conges-ms','width=500,height=650');   // ouverte tout de suite, sinon le navigateur la bloque
+    if(!w){flash('Popup bloquée : autorisez les popups pour cette page');return}
+    try{
+      const {code,verifier}=await odPopup(w);
+      await odToken({grant_type:'authorization_code',code,redirect_uri:redirect,code_verifier:verifier});
+      await odConnect();
+    }catch(e){flash(e.message==='closed'?'Connexion annulée':/AADSTS65001|AADSTS90094|admin/i.test(e.message)?'Votre organisation demande l’accord d’un administrateur':'Connexion Microsoft impossible')}
+  });
+  $('odOff').addEventListener('click',()=>{od={path:od.path};odKeep();odAT=null;odOn=false;showOd();flash('Déconnecté de OneDrive')});
+}
+
+/* ===================================================================
+   12. CHOIX DU MODE DE SAUVEGARDE (page ouverte en local seulement)
+   =================================================================== */
+function setMode(m){
+  mode=m;pref('conges-mode',m);
+  document.querySelectorAll('#modes button').forEach(b=>b.setAttribute('aria-checked',b.dataset.m===m));
+  const cur=$('modes').querySelector(`[data-m=${m}]`);$('spHint').textContent=cur?cur.dataset.hint:'';
+  $('linkBox').hidden=m!=='file'||odCan;$('odBox').hidden=m!=='file'||!odCan;$('ghBox').hidden=m!=='github';
+  if(m!=='file'){odOn=false;clearTimeout(odTimer)}
+  if(m!=='github'){ghOn=false;$('ghForm').hidden=true}
+  if(m!=='file'&&$('linkFile').classList.contains('on'))showLink('resume');
+  if(m==='local')setBase('Enregistré dans ce navigateur');
+  if(m==='file'){if(odCan)showOd();else showLink(fileHandle?($('linkFile').classList.contains('on')?'on':'resume'):'none')}
+  showGh();
+}
+const panel=$('savePanel');
+function openPanel(open){panel.hidden=!open;$('saveBtn').setAttribute('aria-expanded',open)}
+$('saveBtn').addEventListener('click',()=>openPanel(panel.hidden));
+document.addEventListener('pointerdown',e=>{if(!panel.hidden&&!e.target.closest('.savewrap'))openPanel(false)});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!panel.hidden){openPanel(false);$('saveBtn').focus()}});
+if(window.top===window){   // dans la page Claude, la sauvegarde passe par le compte
+  $('modes').hidden=false;$('spHint').hidden=false;
+  if(odCan)$('modes').querySelector('[data-m=file]').dataset.hint='Connexion Microsoft, puis un fichier .json dans votre OneDrive, réécrit à chaque changement.';
+  if(!canLink&&!odCan){const o=$('modes').querySelector('[data-m=file]');o.disabled=true;$('fileSub').hidden=false;o.dataset.hint='Pour enregistrer dans un fichier OneDrive, ouvrez cette page dans Edge ou Chrome.';o.disabled=false;o.setAttribute('aria-disabled','true')}
+  let m=pref('conges-mode')||'local';if(m==='file'&&!canLink&&!odCan)m='local';
+  setMode(m);
+  if(m==='github'&&gh&&gh.token)ghConnect();
+  if(m==='file'&&odCan&&odSession())odConnect();
+  $('modes').addEventListener('click',e=>{
+    const b=e.target.closest('button');if(!b||b.dataset.m===mode)return;
+    if(b.getAttribute('aria-disabled')){$('spHint').textContent=b.dataset.hint;return}   // OneDrive impossible ici : on explique
+    setMode(b.dataset.m);
+    if(mode==='github'){if(gh&&gh.token)ghConnect();else $('ghEdit').click()}
+    else if(mode==='file'){if(!odCan)$('linkFile').click();else if(odSession())odConnect()}
+  });
+}else{$('spTitle').hidden=true;$('spNote').hidden=false;$('save').textContent='Enregistré'}
+
+render();
+}
+</script>
+</body>
+</html>
