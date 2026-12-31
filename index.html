@@ -400,6 +400,12 @@ dialog .seg.joined{justify-self:start}
   .lday{grid-template-columns:1fr}
   .seg.cats{flex-wrap:nowrap;overflow-x:auto;max-width:100%;order:3}.seg.cats button{white-space:nowrap}
 }
+/* RDV Outlook / Teams importés (lecture seule) */
+.ev.pro{--c:color-mix(in srgb,var(--RTT) 45%,var(--ink));border-left:3px solid var(--c)}
+.ev.pro.maybe{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--c) 20%,var(--card)) 0 6px,var(--card) 6px 12px)}
+#cats [data-c=pro]{--c:color-mix(in srgb,var(--RTT) 45%,var(--ink))}
+#pdlg h2{margin:0 0 6px;font-size:20px;line-height:1.25;overflow-wrap:anywhere}#pdlg p{margin:0 0 10px;color:var(--mute);overflow-wrap:anywhere}
+.sp-in{font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
 /* ===== 12. THÈMES DE VACANCES : icônes, bandeaux illustrés, cadre qui regroupe les jours ===== */
 .ic{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 #themes button{padding:0 9px;color:color-mix(in srgb,var(--c) 70%,var(--ink))}
@@ -472,6 +478,10 @@ body[data-paint] .d{cursor:pointer}
       </form>
       <div class="sp-sep">Copie manuelle</div>
       <div class="sp-json"><button id="saveJson">Exporter (.json)</button><button id="loadJson">Importer (.json)</button><input type="file" id="fileJson" accept=".json,application/json" hidden></div>
+      <div class="sp-sep">RDV Outlook et Teams</div>
+      <div class="sp-note" id="proInfo"></div>
+      <div class="sp-json"><button id="proLoad">Choisir l'export</button><button id="proClear">Retirer ces RDV</button><input type="file" id="proFile" accept=".json,.txt,application/json,text/plain" hidden></div>
+      <input id="proPaste" class="sp-in" placeholder="… ou coller ici la sortie de Power Automate" aria-label="Coller la sortie de Power Automate">
     </div>
   </div></div>
 </header>
@@ -508,6 +518,8 @@ body[data-paint] .d{cursor:pointer}
     </details>
   </aside>
 </div>
+
+<dialog id="pdlg" aria-label="RDV Outlook ou Teams"><h2 id="pTitre"></h2><p id="pInfo"></p><div class="dact"><button type="button" class="newbtn" id="pClose">Fermer</button></div></dialog>
 
 <dialog id="dlg" aria-label="Événement ou congé">
   <form id="form" autocomplete="off">
@@ -632,7 +644,7 @@ function shift(dir){
 function renderBars(){
   const cur=app==='agenda'?aview:view;
   document.querySelectorAll('#apps button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.a===app));
-  $('cats').innerHTML=CATS.map(c=>`<button data-c="${c.k}" aria-pressed="${!hidden.has(c.k)}" title="Afficher ou masquer" style="--c:var(--e-${c.k})"><span class="dot"></span>${c.n}</button>`).join('');
+  $('cats').innerHTML=CATS.map(c=>`<button data-c="${c.k}" aria-pressed="${!hidden.has(c.k)}" title="Afficher ou masquer" style="--c:var(--e-${c.k})"><span class="dot"></span>${c.n}</button>`).join('')+(pro.length?`<button data-c="pro" aria-pressed="${!hidden.has('pro')}" title="Afficher ou masquer"><span class="dot"></span>Teams</button>`:'');
   $('views').innerHTML=(app==='agenda'?AVIEWS:VIEWS).map(v=>`<button data-v="${v.k}" aria-pressed="${cur===v.k}">${v.n}</button>`).join('');
   $('types').innerHTML=TYPES.map(t=>`<button data-t="${t.k}" aria-pressed="${tool===t.k}" style="--c:var(--${t.k});--ci:var(--${t.k}-ink)"><span class="dot${t.k==='X'?' clear':''}"></span>${t.n}</button>`).join('');
   $('themes').innerHTML=THEMES.map(t=>`<button data-t="th:${t.k}" aria-pressed="${tool==='th:'+t.k}" title="${t.n}" aria-label="${t.n}" style="--c:${t.c};--ci:#fff">${svgIcon(t.k)}</button>`).join('');
@@ -1411,6 +1423,67 @@ function lanes(items,first,n){
 }
 
 /* ===================================================================
+   15 bis. RDV OUTLOOK ET TEAMS (lecture seule)
+   Lit la sortie de Power Automate « Obtenir l'affichage Calendrier des événements (V3) » :
+   la sortie brute {body:{value:[…]}}, {value:[…]}, ou la liste produite par « Sélectionner ».
+   On ne garde que titre, dates, lieu et statut : ni le texte des réunions, ni les participants.
+   Ces RDV restent dans ce navigateur (localStorage "conges-rdv-pro") : jamais dans le compte
+   Claude, sur GitHub ni dans le fichier exporté.
+   =================================================================== */
+const PKEY='conges-rdv-pro';
+let pro=[];   // {id, t, s, e, de, a, lieu, st}  ·  st : '' ou 'maybe' (pas encore accepté)
+try{pro=JSON.parse(localStorage.getItem(PKEY)||'[]')}catch(e){}
+function parsePro(txt){
+  const o=JSON.parse(txt.replace(/^\uFEFF/,'')),list=Array.isArray(o)?o:o.value||(o.body&&(o.body.value||o.body));
+  if(!Array.isArray(list))throw new Error('format');
+  const when=(x,k)=>{   // heure UTC sauf décalage indiqué -> heure de cet appareil
+    let v=String(x[k+'WithTimeZone']||(x[k]&&x[k].dateTime)||x[k]||'').replace(/(\.\d{3})\d+/,'$1');
+    if(!/(Z|[+-]\d\d:\d\d)$/.test(v))v+=v.includes('T')?'Z':'T00:00:00Z';
+    return new Date(v);
+  };
+  const out=[];
+  for(const x of list){
+    if(!x||x.responseType==='declined'||/^(annulé|annulée|canceled|cancelled)\s*:/i.test(x.subject||''))continue;
+    const a=when(x,'start'),b=when(x,'end');if(isNaN(a)||isNaN(b)||b<a)continue;
+    const all=x.isAllDay===true||x.isAllDay==='True'||x.isAllDay==='true',lieu=x.location&&x.location.displayName||x.location;
+    const it={id:String(x.id||x.iCalUId||a.toISOString()+(x.subject||'')),t:x.sensitivity==='private'?'Privé':String(x.subject||'Sans titre').slice(0,200),
+      lieu:typeof lieu==='string'?lieu.slice(0,200):'',st:x.showAs==='tentative'||x.responseType==='notResponded'||x.responseType==='tentativelyAccepted'?'maybe':''};
+    if(all){it.s=a.toISOString().slice(0,10);it.e=addD(b.toISOString().slice(0,10),-1);if(it.e<it.s)it.e=it.s;it.de=it.a=null}   // journée entière : dates telles quelles, fin exclue
+    else{it.s=iso(a);it.e=iso(b);it.de=hm(a.getHours()*60+a.getMinutes());it.a=hm(b.getHours()*60+b.getMinutes())}
+    out.push(it);
+  }
+  return {out,total:list.length,more:!!(o['@odata.nextLink']||o.body&&o.body['@odata.nextLink'])};
+}
+// Un import remplace les RDV déjà connus sur la même période, et garde les autres
+function importPro(txt){
+  let r;try{r=parsePro(txt)}catch(e){flash('Ce contenu n\'est pas un export de calendrier');return}
+  if(!r.out.length){flash('Aucun RDV dans cet export');return}
+  const days=r.out.map(x=>x.s).sort(),a=days[0],b=days[days.length-1],ids=new Set(r.out.map(x=>x.id));
+  pro=[...pro.filter(x=>!ids.has(x.id)&&(x.s<a||x.s>b)),...r.out];
+  keepPro(r.more?`Export incomplet : Power Automate s'est arrêté au ${dayName(b)} ${b.slice(0,4)}. `:'');
+  flash(`${r.out.length} RDV importés`);render();
+}
+function keepPro(note=''){
+  try{localStorage.setItem(PKEY,JSON.stringify(pro))}catch(e){note='Trop de RDV pour ce navigateur : ils disparaîtront à la fermeture. '}
+  const d=pro.map(x=>x.s).sort();
+  $('proInfo').textContent=note+(pro.length?`${pro.length} RDV, du ${dayName(d[0])} ${d[0].slice(0,4)} au ${dayName(d[d.length-1])} ${d[d.length-1].slice(0,4)}. Gardés dans ce navigateur seulement.`:'Affiche dans l\'agenda un export de Power Automate. Gardé dans ce navigateur seulement.');
+  $('proClear').hidden=!pro.length;
+}
+const proItems=(from,to,q='')=>(hidden.has('pro')&&!q?[]:pro.filter(x=>x.s<=to&&x.e>=from&&(!q||norm(x.t+' '+x.lieu).includes(q)))).map(x=>({...x,pro:true,c:''}));
+const evClass=it=>(it.type?' lv':'')+(it.pro?' pro':'')+(it.st?' maybe':'');
+$('proLoad').addEventListener('click',()=>$('proFile').click());
+$('proFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(f)importPro(await f.text())});
+$('proPaste').addEventListener('paste',e=>{e.preventDefault();importPro(e.clipboardData.getData('text'))});
+$('proClear').addEventListener('click',()=>{pro=[];keepPro();render();flash('RDV Outlook et Teams retirés')});
+$('pClose').addEventListener('click',()=>$('pdlg').close());
+function openPro(it){
+  $('pTitre').textContent=it.t;
+  $('pInfo').textContent=[dayName(it.s)+(it.e>it.s?' au '+dayName(it.e):''),it.de&&`${hfr(it.de)} – ${hfr(it.a)}`,it.lieu,it.st&&'pas encore confirmé','à modifier dans Outlook ou Teams'].filter(Boolean).join(' · ');
+  $('pdlg').showModal();
+}
+keepPro();
+
+/* ===================================================================
    16. AGENDA : affichage
    =================================================================== */
 const agEl=$('agenda');
@@ -1420,8 +1493,8 @@ let day=todayIso;             // jour de référence de la période affichée
 let shown=[];                 // éléments affichés (data-i = position dans cette liste)
 let query='',scrollKey='';
 const reg=it=>shown.push(it)-1;
-const title=it=>esc([it.t,it.de&&`${hfr(it.de)} – ${hfr(it.a)}`,it.ev&&it.ev.lieu].filter(Boolean).join(' · '));
-const bar=(it,row,off=0)=>`<button class="ev${it.type?' lv':''}${it.contl?' contl':''}${it.contr?' contr':''}" data-i="${reg(it)}" title="${title(it)}" style="${it.c};grid-row:${row};grid-column:${it.c0+1+off}/${it.c1+2+off}">${it.de&&!isBar(it)?`<b>${hfr(it.de)}</b> `:''}${it.ev&&it.ev.th?svgIcon(it.ev.th):''}${esc(it.t)}</button>`;
+const title=it=>esc([it.t,it.de&&`${hfr(it.de)} – ${hfr(it.a)}`,it.ev?it.ev.lieu:it.lieu].filter(Boolean).join(' · '));
+const bar=(it,row,off=0)=>`<button class="ev${evClass(it)}${it.contl?' contl':''}${it.contr?' contr':''}" data-i="${reg(it)}" title="${title(it)}" style="${it.c};grid-row:${row};grid-column:${it.c0+1+off}/${it.c1+2+off}">${it.de&&!isBar(it)?`<b>${hfr(it.de)}</b> `:''}${it.ev&&it.ev.th?svgIcon(it.ev.th):''}${esc(it.t)}</button>`;
 const num=k=>`<button class="dn${k===todayIso?' today':''}" data-go="${k}" title="Voir ce jour" aria-label="${dayName(k)}">${+k.slice(8)}</button>`;
 
 function range(){
@@ -1433,7 +1506,7 @@ function range(){
 function monthView(from,to){
   const max=innerWidth<=600?3:4;let h='<div class="agm"><div class="mh">'+['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'].map(x=>`<div>${x}</div>`).join('')+'</div>';
   for(let w=from;w<=to;w=addD(w,7)){
-    const end=addD(w,6),items=[...leaveItems(w,end),...eventItems(w,end)],n=lanes(items,w,7),rows=Math.min(n,max);
+    const end=addD(w,6),items=[...leaveItems(w,end),...eventItems(w,end),...proItems(w,end)],n=lanes(items,w,7),rows=Math.min(n,max);
     h+=`<div class="mw" style="grid-template-rows:30px ${rows?`repeat(${rows+(n>max)},20px) `:''}1fr">`;
     let heads='';
     for(let i=0;i<7;i++){
@@ -1455,14 +1528,14 @@ function dayColumn(items,k){
   const flush=()=>{
     const cols=[];for(const s of group){let c=cols.findIndex(z=>z<=s.a);if(c<0)c=cols.length;cols[c]=s.z;s.c=c}
     for(const {it,a,z,c} of group){const w=100/cols.length;
-      h+=`<button class="ev" data-i="${reg(it)}" title="${title(it)}" style="${it.c};top:${a/14.4}%;height:${(Math.min(z,1440)-a)/14.4}%;left:calc(${c*w}% + 2px);width:calc(${w}% - 4px)">${esc(it.t)}${z-a>=45?`<i>${hfr(it.de)} – ${hfr(it.a)}${it.ev.lieu?' · '+esc(it.ev.lieu):''}</i>`:''}${it.e===k?'<span class="rz"></span>':''}</button>`}
+      h+=`<button class="ev${evClass(it)}" data-i="${reg(it)}" title="${title(it)}" style="${it.c};top:${a/14.4}%;height:${(Math.min(z,1440)-a)/14.4}%;left:calc(${c*w}% + 2px);width:calc(${w}% - 4px)${z-a<45?';white-space:nowrap;padding-top:1px':''}">${esc(it.t)}${z-a>=45?`<i>${hfr(it.de)} – ${hfr(it.a)}${(it.ev||it).lieu?' · '+esc((it.ev||it).lieu):''}</i>`:''}${it.ev&&it.e===k?'<span class="rz"></span>':''}</button>`}
     group=[];
   };
   for(const s of segs){if(s.a>=end)flush();group.push(s);end=Math.max(group.length>1?end:0,s.z)}
   flush();return h;
 }
 function weekView(from,n){
-  const to=addD(from,n-1),items=eventItems(from,to),bars=[...leaveItems(from,to),...items.filter(isBar)],timed=items.filter(it=>!isBar(it)),rows=lanes(bars,from,n);
+  const to=addD(from,n-1),items=[...eventItems(from,to),...proItems(from,to)],bars=[...leaveItems(from,to),...items.filter(isBar)],timed=items.filter(it=>!isBar(it)),rows=lanes(bars,from,n);
   let heads='',cells='',cols='';
   for(let i=0;i<n;i++){
     const k=addD(from,i),d=D(k),hol=HOL.get(k),v=leaveOf(k);
@@ -1481,10 +1554,10 @@ function listRows(from,to){
   const q=norm(query.trim()),by={},put=(k,h)=>(by[k]=by[k]||[]).push(h);
   if(!q)for(let k=from;k<=to;k=addD(k,1))if(HOL.has(k))put(k,`<div class="hn">${HOL.get(k)}</div>`);
   const evs=q?eventItems(from,to,e=>norm([e.titre,e.lieu,e.note].join(' ')).includes(q)):eventItems(from,to);
-  for(const it of [...q?[]:leaveItems(from,to),...evs].sort(order)){
+  for(const it of [...q?[]:leaveItems(from,to),...evs,...proItems(from,to,q)].sort(order)){
     const until=it.e>it.s&&isBar(it)?` jusqu'au ${dayName(it.e)}`:'';
     if(it.ev&&it.ev.th&&!it.de){put(it.s<from?from:it.s,banner({...it.ev,titre:it.t+until},''));continue}
-    put(it.s<from?from:it.s,`<button class="ev${it.type?' lv':''}" data-i="${reg(it)}" style="${it.c}">${it.de?`<b>${hfr(it.de)} – ${hfr(it.a)}</b> `:''}${esc(it.t)}${until}${it.ev&&it.ev.lieu?` <span>· ${esc(it.ev.lieu)}</span>`:''}</button>`);
+    put(it.s<from?from:it.s,`<button class="ev${evClass(it)}" data-i="${reg(it)}" style="${it.c}">${it.de?`<b>${hfr(it.de)} – ${hfr(it.a)}</b> `:''}${esc(it.t)}${until}${(it.ev||it).lieu?` <span>· ${esc((it.ev||it).lieu)}</span>`:''}</button>`);
   }
   return Object.keys(by).sort().map(k=>`<section class="lday"><h3${k===todayIso?' class="today"':''}>${k===todayIso?'Aujourd\'hui':dayName(k)}${k.slice(0,4)!==todayIso.slice(0,4)?' '+k.slice(0,4):''}</h3><div class="li">${by[k].join('')}</div></section>`).join('')
     ||`<div class="none">${q?'Aucun événement trouvé.':'Rien de prévu sur ces deux mois.'}</div>`;
@@ -1608,7 +1681,7 @@ agEl.addEventListener('click',e=>{
   const sj=e.target.closest('[data-sj]');
   if(sj)openSejour(sj.dataset.sj);
   else if(go)goAgenda(go.dataset.go,'jour');
-  else if(ev){const it=shown[ev.dataset.i];it.ev?openEvent(it):openLeave(it)}
+  else if(ev){const it=shown[ev.dataset.i];it.ev?openEvent(it):it.pro?openPro(it):openLeave(it)}
   else if(cell&&cell.classList.contains('col')){const m=Math.min(1380,Math.floor(minuteAt(cell,e)/30)*30),k=cell.dataset.day;openEvent({s:k,e:m===1380?addD(k,1):k,de:hm(m),a:hm((m+60)%1440)})}
   else if(cell){const k=cell.dataset.day;openEvent(aview==='mois'?{s:k,e:k,de:'09:00',a:'10:00'}:{s:k,e:k,de:null,a:null})}
 });
