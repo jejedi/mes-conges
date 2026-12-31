@@ -402,7 +402,6 @@ dialog .seg.joined{justify-self:start}
 }
 /* RDV Outlook / Teams importés (lecture seule) */
 .ev.pro{--c:color-mix(in srgb,var(--RTT) 45%,var(--ink));border-left:3px solid var(--c)}
-.ev.pro.maybe{background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--c) 20%,var(--card)) 0 6px,var(--card) 6px 12px)}
 #cats [data-c=pro]{--c:color-mix(in srgb,var(--RTT) 45%,var(--ink))}
 #pdlg h2{margin:0 0 6px;font-size:20px;line-height:1.25;overflow-wrap:anywhere}#pdlg p{margin:0 0 10px;color:var(--mute);overflow-wrap:anywhere}
 .sp-in{font:inherit;font-size:13px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:7px 9px;width:100%}
@@ -1426,12 +1425,13 @@ function lanes(items,first,n){
    15 bis. RDV OUTLOOK ET TEAMS (lecture seule)
    Lit la sortie de Power Automate « Obtenir l'affichage Calendrier des événements (V3) » :
    la sortie brute {body:{value:[…]}}, {value:[…]}, ou la liste produite par « Sélectionner ».
-   On ne garde que titre, dates, lieu et statut : ni le texte des réunions, ni les participants.
+   Seuls les RDV acceptés sont pris, et les réunions organisées par soi avec des invités.
+   On ne garde que titre, dates et lieu : ni le texte des réunions, ni les participants.
    Ces RDV restent dans ce navigateur (localStorage "conges-rdv-pro") : jamais dans le compte
    Claude, sur GitHub ni dans le fichier exporté.
    =================================================================== */
 const PKEY='conges-rdv-pro';
-let pro=[];   // {id, t, s, e, de, a, lieu, st}  ·  st : '' ou 'maybe' (pas encore accepté)
+let pro=[];   // {id, t, s, e, de, a, lieu}
 try{pro=JSON.parse(localStorage.getItem(PKEY)||'[]')}catch(e){}
 function parsePro(txt){
   const o=JSON.parse(txt.replace(/^\uFEFF/,'')),list=Array.isArray(o)?o:o.value||(o.body&&(o.body.value||o.body));
@@ -1441,27 +1441,32 @@ function parsePro(txt){
     if(!/(Z|[+-]\d\d:\d\d)$/.test(v))v+=v.includes('T')?'Z':'T00:00:00Z';
     return new Date(v);
   };
-  const out=[];
+  if(list.length&&!list.some(x=>x&&x.responseType))throw new Error('reponse');
+  // « Oui » : invitation acceptée, ou réunion que j'organise avec au moins un invité (pas mes créneaux seuls, type Focus time)
+  const guests=x=>x.invites===true||[x.requiredAttendees,x.optionalAttendees].join(';').split(';').some(m=>m.trim()&&m.trim().toLowerCase()!==String(x.organizer||'').toLowerCase());
+  const yes=x=>x.responseType==='accepted'||x.responseType==='organizer'&&guests(x);
+  const out=[],days=[];
   for(const x of list){
-    if(!x||x.responseType==='declined'||/^(annulé|annulée|canceled|cancelled)\s*:/i.test(x.subject||''))continue;
+    if(x&&!isNaN(when(x,'start')))days.push(iso(when(x,'start')));   // période couverte, RDV écartés compris
+    if(!x||!yes(x)||/^(annulé|annulée|canceled|cancelled)\s*:/i.test(x.subject||''))continue;
     const a=when(x,'start'),b=when(x,'end');if(isNaN(a)||isNaN(b)||b<a)continue;
     const all=x.isAllDay===true||x.isAllDay==='True'||x.isAllDay==='true',lieu=x.location&&x.location.displayName||x.location;
     const it={id:String(x.id||x.iCalUId||a.toISOString()+(x.subject||'')),t:x.sensitivity==='private'?'Privé':String(x.subject||'Sans titre').slice(0,200),
-      lieu:typeof lieu==='string'?lieu.slice(0,200):'',st:x.showAs==='tentative'||x.responseType==='notResponded'||x.responseType==='tentativelyAccepted'?'maybe':''};
+      lieu:typeof lieu==='string'?lieu.slice(0,200):''};
     if(all){it.s=a.toISOString().slice(0,10);it.e=addD(b.toISOString().slice(0,10),-1);if(it.e<it.s)it.e=it.s;it.de=it.a=null}   // journée entière : dates telles quelles, fin exclue
     else{it.s=iso(a);it.e=iso(b);it.de=hm(a.getHours()*60+a.getMinutes());it.a=hm(b.getHours()*60+b.getMinutes())}
     out.push(it);
   }
-  return {out,total:list.length,more:!!(o['@odata.nextLink']||o.body&&o.body['@odata.nextLink'])};
+  return {out,days:days.sort(),more:!!(o['@odata.nextLink']||o.body&&o.body['@odata.nextLink'])};
 }
 // Un import remplace les RDV déjà connus sur la même période, et garde les autres
 function importPro(txt){
-  let r;try{r=parsePro(txt)}catch(e){flash('Ce contenu n\'est pas un export de calendrier');return}
-  if(!r.out.length){flash('Aucun RDV dans cet export');return}
-  const days=r.out.map(x=>x.s).sort(),a=days[0],b=days[days.length-1],ids=new Set(r.out.map(x=>x.id));
+  let r;try{r=parsePro(txt)}catch(e){flash(e.message==='reponse'?'Ajoutez « responseType » au bloc Sélectionner : sans lui, impossible de garder vos « oui »':'Ce contenu n\'est pas un export de calendrier');return}
+  if(!r.days.length){flash('Aucun RDV dans cet export');return}
+  const days=r.days,a=days[0],b=days[days.length-1],ids=new Set(r.out.map(x=>x.id));
   pro=[...pro.filter(x=>!ids.has(x.id)&&(x.s<a||x.s>b)),...r.out];
   keepPro(r.more?`Export incomplet : Power Automate s'est arrêté au ${dayName(b)} ${b.slice(0,4)}. `:'');
-  flash(`${r.out.length} RDV importés`);render();
+  flash(`${r.out.length} RDV acceptés sur ${r.days.length}`);render();
 }
 function keepPro(note=''){
   try{localStorage.setItem(PKEY,JSON.stringify(pro))}catch(e){note='Trop de RDV pour ce navigateur : ils disparaîtront à la fermeture. '}
@@ -1470,7 +1475,7 @@ function keepPro(note=''){
   $('proClear').hidden=!pro.length;
 }
 const proItems=(from,to,q='')=>(hidden.has('pro')&&!q?[]:pro.filter(x=>x.s<=to&&x.e>=from&&(!q||norm(x.t+' '+x.lieu).includes(q)))).map(x=>({...x,pro:true,c:''}));
-const evClass=it=>(it.type?' lv':'')+(it.pro?' pro':'')+(it.st?' maybe':'');
+const evClass=it=>(it.type?' lv':'')+(it.pro?' pro':'');
 $('proLoad').addEventListener('click',()=>$('proFile').click());
 $('proFile').addEventListener('change',async e=>{const f=e.target.files[0];e.target.value='';if(f)importPro(await f.text())});
 $('proPaste').addEventListener('paste',e=>{e.preventDefault();importPro(e.clipboardData.getData('text'))});
@@ -1478,7 +1483,7 @@ $('proClear').addEventListener('click',()=>{pro=[];keepPro();render();flash('RDV
 $('pClose').addEventListener('click',()=>$('pdlg').close());
 function openPro(it){
   $('pTitre').textContent=it.t;
-  $('pInfo').textContent=[dayName(it.s)+(it.e>it.s?' au '+dayName(it.e):''),it.de&&`${hfr(it.de)} – ${hfr(it.a)}`,it.lieu,it.st&&'pas encore confirmé','à modifier dans Outlook ou Teams'].filter(Boolean).join(' · ');
+  $('pInfo').textContent=[dayName(it.s)+(it.e>it.s?' au '+dayName(it.e):''),it.de&&`${hfr(it.de)} – ${hfr(it.a)}`,it.lieu,'à modifier dans Outlook ou Teams'].filter(Boolean).join(' · ');
   $('pdlg').showModal();
 }
 keepPro();
