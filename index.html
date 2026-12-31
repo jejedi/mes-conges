@@ -1,14 +1,17 @@
 <!DOCTYPE html>
 <!--
-  MES CONGÉS — planificateur de congés personnel, en un seul fichier.
+  AGENDA ET CONGÉS — agenda personnel et planificateur de congés, en un seul fichier.
   Aucune installation : ouvrir ce fichier dans un navigateur suffit.
 
   Organisation du fichier
     1. <style>   : variables de couleur des 4 thèmes, puis styles par zone
-                   (base, en-tête, barre d'outils, calendrier, vues, colonne latérale, mobile)
-    2. <body>    : en-tête, barre d'outils, calendrier (#months) et colonne latérale
+                   (base, en-tête, barre d'outils, calendrier, vues, colonne latérale, mobile, agenda)
+    2. <body>    : en-tête, barre d'outils, agenda (#agenda), calendrier des congés (#months),
+                   colonne latérale et fenêtre d'édition (#dlg)
     3. <script>  : réglages, jours fériés, thèmes et vues, affichage, pose des jours,
-                   sélection souris/tactile, sauvegarde, fichier JSON
+                   sélection souris/tactile, sauvegarde, fichier JSON,
+                   puis les thèmes de vacances (13 bis, faciles à compléter)
+                   et l'agenda (sections 14 à 18)
 
   Format des données (localStorage "conges-simple-v1", et fichier JSON exporté)
     {
@@ -18,6 +21,8 @@
       }
     }
     Types : "CP" (congé payé), "RTT", "SS" (sans solde). null = demi-journée travaillée.
+    L'agenda est à part : localStorage "conges-agenda-v1", et clé "agenda" (liste d'événements)
+    dans le fichier JSON, à côté de "annees". Format d'un événement : voir la section 14.
 
   Modes de sauvegarde (fichier ouvert en local, panneau ouvert par le statut sous le titre) :
     - Navigateur : localStorage seulement (toujours actif, quel que soit le mode).
@@ -34,7 +39,8 @@
       à l'ouverture puis réécrit (commit) après chaque changement. Réglages et jeton restent
       dans ce navigateur (localStorage "conges-github").
 
-  Préférences mémorisées : thème ("conges-skin"), vue ("conges-view"),
+  Préférences mémorisées : thème ("conges-skin"), vue des congés ("conges-view"),
+  onglet ("conges-app"), vue de l'agenda ("conges-aview"), catégories masquées ("conges-hidden"),
   encart des fériés ouvert ou fermé ("conges-foldHols"),
   mode de sauvegarde ("conges-mode").
   Publié sur Claude, la page enregistre aussi les données dans le compte (capacité db).
@@ -43,8 +49,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mes congés</title>
-<meta name="claude:search" content="Planificateur personnel de congés sur une année : un calendrier des douze mois où l'on marque chaque jour en congé payé, RTT ou sans solde, à la journée ou à la demi-journée. Les compteurs de jours posés et restants se mettent à jour, les week-ends et les jours fériés français ont un fond coloré, les fériés avec une pastille en plus. Style moderne et chaleureux, avec quatre thèmes de couleurs : Warm & Vibrant, Ocean, Nature et Midnight. Vues année, trimestre, mois et frise (une ligne par mois). Ressemble à un agenda annuel ou à un tableau Excel de planning de congés.">
+<title>Agenda et congés</title>
+<meta name="claude:search" content="Agenda personnel et planificateur de congés réunis. L'agenda a des vues jour, semaine, mois et à venir, avec répétitions, catégories et recherche. L'onglet Congés montre l'année entière, où l'on pose congés payés, RTT et sans solde à la journée ou demi-journée, avec les jours restants. Chaque séjour peut porter un thème illustré : vélo, padel, tennis, Hellfest, fêtes de Bayonne, plage, concert. Congés et fériés français apparaissent aussi dans l'agenda. Quatre thèmes de couleurs. Ressemble à Google Agenda ou Outlook, avec un planning annuel de congés.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
 <style>
@@ -54,27 +60,32 @@
    --line bordures · --ink texte · --mute texte secondaire
    --we / --we-ink week-ends et fériés · --hol-ink pastille des fériés
    --CP --RTT --SS couleurs des congés, et --XX-ink le texte posé dessus
+   --e-… couleurs des catégories de l'agenda
    =================================================================== */
 :root,:root[data-skin=vibrant]{color-scheme:light;
   --bg:#F7F8FA;--card:#FFFFFF;--cell:#F7F8FA;--cell-hover:#EEF0F4;--line:#E6E8EE;--ink:#1F2430;--mute:#6B7280;
   --we:#E9E1D6;--we-ink:#5E554B;--hol-ink:#C2503F;
   --CP:#D96C52;--RTT:#36A58A;--SS:#E9A23B;--CP-ink:#1F2430;--RTT-ink:#1F2430;--SS-ink:#1F2430;--X:#6B7280;--X-ink:#FFFFFF;
-  --accent:#D96C52;--ring:rgba(217,108,82,.35)}
+  --accent:#D96C52;--ring:rgba(217,108,82,.35);
+  --e-travail:#9A5B3F;--e-perso:#7C8A35;--e-sante:#C65B7C;--e-autre:#6B7280}
 :root[data-skin=ocean]{color-scheme:light;
   --bg:#F5F8FB;--card:#FFFFFF;--cell:#F5F8FB;--cell-hover:#EAF1F8;--line:#DDE6EF;--ink:#1B2A3A;--mute:#64748B;
   --we:#E5E1D9;--we-ink:#585248;--hol-ink:#C0503D;
   --CP:#3978C6;--RTT:#29A6A1;--SS:#E6A34B;--CP-ink:#FFFFFF;--RTT-ink:#1B2A3A;--SS-ink:#1B2A3A;--X:#64748B;--X-ink:#FFFFFF;
-  --accent:#3978C6;--ring:rgba(57,120,198,.35)}
+  --accent:#3978C6;--ring:rgba(57,120,198,.35);
+  --e-travail:#2F4B7C;--e-perso:#7A8F3C;--e-sante:#C65B7C;--e-autre:#64748B}
 :root[data-skin=nature]{color-scheme:light;
   --bg:#F7F8F1;--card:#FFFFFF;--cell:#F7F8F1;--cell-hover:#EFF1E4;--line:#E2E5D5;--ink:#2A2E22;--mute:#737866;
   --we:#E4DFD2;--we-ink:#5A5446;--hol-ink:#A9543B;
   --CP:#B96F4E;--RTT:#4F9475;--SS:#C69B43;--CP-ink:#FFFFFF;--RTT-ink:#1A1E14;--SS-ink:#2A2E22;--X:#737866;--X-ink:#FFFFFF;
-  --accent:#4F9475;--ring:rgba(79,148,117,.35)}
+  --accent:#4F9475;--ring:rgba(79,148,117,.35);
+  --e-travail:#6B5344;--e-perso:#87952F;--e-sante:#B85C73;--e-autre:#737866}
 :root[data-skin=midnight]{color-scheme:dark;
   --bg:#202736;--card:#293344;--cell:#36425A;--cell-hover:#3F4C66;--line:#3A4558;--ink:#F3F4F6;--mute:#AAB4C3;
   --we:#4D5566;--we-ink:#E6E9EF;--hol-ink:#F2A9AE;
   --CP:#E47D63;--RTT:#54B8A0;--SS:#E9B052;--CP-ink:#202736;--RTT-ink:#202736;--SS-ink:#202736;--X:#AAB4C3;--X-ink:#202736;
-  --accent:#E47D63;--ring:rgba(228,125,99,.45)}
+  --accent:#E47D63;--ring:rgba(228,125,99,.45);
+  --e-travail:#D3B59B;--e-perso:#B9C667;--e-sante:#F09DB5;--e-autre:#AAB4C3}
 
 /* ===== 2. BASE ===== */
 *{box-sizing:border-box;min-width:0}
@@ -267,17 +278,175 @@ h1{font-size:clamp(30px,4.4vw,42px);line-height:1.1;margin:0;font-weight:700;let
   .stat .lab .dot{width:8px;height:8px}
   .stat .big{font-size:24px}
 }
+/* ===== 11. AGENDA ===== */
+.apps{display:flex;gap:4px 22px;flex-wrap:wrap}
+.apps button{border:0;background:none;padding:0;font-weight:700;letter-spacing:inherit;color:color-mix(in srgb,var(--mute) 60%,var(--bg));line-height:1.25;border-bottom:3px solid transparent;border-radius:3px}
+.apps button:hover{color:var(--mute)}
+.apps button[aria-pressed=true]{color:var(--ink);border-bottom-color:var(--accent)}
+body[data-app=agenda] .on-conges,body[data-app=conges] .on-agenda{display:none!important}
+.period #today{width:auto;padding:0 12px;font-size:14px;font-weight:500}
+.newbtn{display:flex;align-items:center;gap:8px;min-height:42px;padding:0 18px;border:0;border-radius:12px;background:var(--CP);color:var(--CP-ink);font-weight:600;font-size:15px}
+.newbtn:hover{filter:brightness(1.05)}
+.cats button[aria-pressed=false]{opacity:.5;text-decoration:line-through}
+.seg.cats button{border-color:transparent;background:transparent;min-height:38px;padding:0 10px;font-size:14px}
+.seg.cats button[aria-pressed=true]{color:var(--ink)}
+.seg.cats button[aria-pressed=true] .dot{background:var(--c)}
+.seg.cats button:hover{background:var(--card)}
+/* un événement (teinte légère) et un congé (couleur pleine) */
+.ev{display:block;border:0;border-radius:6px;padding:1px 7px;text-align:left;font-size:12px;font-weight:500;line-height:18px;color:var(--ink);background:color-mix(in srgb,var(--c) 28%,var(--card));overflow:hidden;white-space:nowrap;text-overflow:ellipsis;user-select:none;-webkit-user-select:none}
+.ev:hover{background:color-mix(in srgb,var(--c) 36%,var(--card))}
+.ev b{font-weight:600;font-variant-numeric:tabular-nums}
+.ev.lv,.ev.lv:hover{background:var(--c);color:var(--ci);font-weight:600}
+.ev.moving{opacity:.45}
+.ev.contl{border-top-left-radius:0;border-bottom-left-radius:0}
+.ev.contr{border-top-right-radius:0;border-bottom-right-radius:0}
+.dn{border:0;background:none;padding:0;min-width:26px;height:26px;border-radius:999px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums}
+.dn:hover{background:var(--cell-hover)}
+.dn.today{background:var(--ink);color:var(--bg)}
+.drop{box-shadow:inset 0 0 0 2px var(--accent)}
+/* vue Mois */
+.agm{border:1px solid var(--line);border-radius:14px;overflow:hidden;background:var(--card)}
+.agm .mh{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));font-size:12px;color:var(--mute);font-weight:500}
+.agm .mh div{padding:8px 10px}
+.mw{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px 0;border-top:1px solid var(--line);min-height:118px}
+.mc{border-left:1px solid var(--line);cursor:pointer}
+.mc:first-child{border-left:0}
+.mc:hover{background:var(--cell-hover)}
+.mc.off{background:color-mix(in srgb,var(--we) 60%,var(--card))}
+.mhd{display:flex;align-items:center;gap:4px;padding:3px 6px 0;pointer-events:none;font-size:11px;color:var(--hol-ink);font-weight:600;white-space:nowrap;overflow:hidden}
+.mhd .dn{pointer-events:auto;color:var(--ink);flex:none}.mhd .dn.today{color:var(--bg)}.mhd.out .dn{color:var(--mute);font-weight:400}
+.mw .ev{margin:0 4px;height:20px}
+.more{border:0;background:none;color:var(--mute);font-size:12px;font-weight:600;padding:0 8px;text-align:left;height:20px;line-height:20px}
+.more:hover{color:var(--ink)}
+/* vues Semaine et Jour */
+.week{--g:52px;--h:48px;border:1px solid var(--line);border-radius:14px;background:var(--card);overflow:auto;height:calc(100vh - var(--th,96px) - 28px);min-height:440px;scrollbar-width:thin}
+.wkin{min-width:calc(var(--g) + var(--n)*92px)}
+.wkhead{position:sticky;top:0;z-index:4;background:var(--card);border-bottom:1px solid var(--line)}
+.wkrow{display:grid;grid-template-columns:var(--g) repeat(var(--n),minmax(0,1fr))}
+.gut{position:sticky;left:0;z-index:3;background:var(--card);font-size:11px;color:var(--mute);text-align:right;padding-right:8px;font-variant-numeric:tabular-nums}
+.wd{padding:8px 4px 4px;text-align:center;font-size:12px;color:var(--mute);display:grid;justify-items:center;align-content:start;gap:2px;border-left:1px solid var(--line)}
+.wd .dn{font-size:17px;min-width:34px;height:34px;color:var(--ink)}.wd .dn.today{color:var(--bg)}
+.wd small{color:var(--hol-ink);font-weight:600;font-size:11px;line-height:1.2}
+.wkall{gap:2px 0;padding-bottom:4px}
+.wkall .ev{margin:0 3px;height:20px;z-index:1}
+.wkall .ad{border-left:1px solid var(--line);cursor:pointer;min-height:24px;margin-bottom:-4px}
+.wkall .ad:hover{background:var(--cell-hover)}
+.wkbody .gut{height:calc(var(--h)*24)}
+.gut span{display:block;height:var(--h);transform:translateY(-8px)}
+.gut span:first-child{visibility:hidden}
+.col{position:relative;height:calc(var(--h)*24);border-left:1px solid var(--line);cursor:pointer;background:repeating-linear-gradient(to bottom,transparent 0 calc(var(--h) - 1px),var(--line) calc(var(--h) - 1px) var(--h)),var(--tint,transparent)}
+.col.off{--tint:color-mix(in srgb,var(--we) 45%,var(--card))}
+.col .leave{position:absolute;left:0;right:0;pointer-events:none;background:color-mix(in srgb,var(--c) 15%,transparent)}
+.col .ev{position:absolute;white-space:normal;padding:3px 7px;line-height:1.3;box-shadow:0 0 0 1px var(--card);touch-action:manipulation}
+.col .ev i{display:block;font-style:normal;color:var(--mute);font-size:11px}
+.col .ev .rz{position:absolute;left:0;right:0;bottom:0;height:7px;cursor:ns-resize}
+.ghost{position:absolute;left:2px;right:2px;border-radius:6px;background:color-mix(in srgb,var(--accent) 30%,transparent);border:1.5px solid var(--accent);font-size:12px;font-weight:600;padding:1px 6px;pointer-events:none;z-index:3;overflow:hidden}
+.nowl{position:absolute;left:0;right:0;height:2px;background:var(--hol-ink);pointer-events:none;z-index:2}
+.nowl::before{content:'';position:absolute;left:-4px;top:-3px;width:8px;height:8px;border-radius:50%;background:var(--hol-ink)}
+/* vue À venir */
+.find{width:100%;min-height:44px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:0 14px;font-size:16px;margin-bottom:8px}
+.lday{display:grid;grid-template-columns:130px minmax(0,1fr);gap:4px 18px;padding:14px 0;border-bottom:1px solid var(--line)}
+.lday h3{margin:0;font-size:14px;font-weight:600;padding-top:7px}
+.lday h3.today{color:var(--hol-ink)}
+.lday .li{display:grid;gap:5px}
+.lday .ev{font-size:14px;padding:7px 12px;line-height:1.4;border-radius:9px;white-space:normal;width:100%}
+.lday .ev span{color:var(--mute)}
+.lday .hn{font-size:14px;font-weight:600;color:var(--hol-ink);padding:6px 0}
+.none{color:var(--mute);padding:36px 0;text-align:center}
+/* colonne latérale : petit mois et prochain congé */
+.mini{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:2px;text-align:center}
+.mini div{font-size:11px;color:var(--mute);padding-bottom:3px}
+.mini .t{grid-column:1/-1;font-weight:600;font-size:13px;color:var(--ink);text-align:left;padding-bottom:6px}
+.mini button{border:0;background:none;padding:0;height:29px;border-radius:8px;font-size:12px;font-variant-numeric:tabular-nums}
+.mini button:hover{background:var(--cell-hover)}
+.mini .in{background:var(--cell-hover)}.mini .out{color:var(--mute);opacity:.6}
+.mini .lvd{font-weight:700}
+.mini .today{box-shadow:inset 0 0 0 1.5px var(--ink);font-weight:700}
+.next{border-top:1px solid var(--line);padding-top:14px;color:var(--mute);font-size:12px;display:grid;gap:3px}
+.next strong{font-size:16px;color:var(--ink);font-weight:700;letter-spacing:-.01em}
+.next button{justify-self:start}
+/* marque discrète d'un rendez-vous dans le calendrier des congés */
+.d.ev1::before{content:'';position:absolute;bottom:4px;left:50%;width:12px;height:2px;margin-left:-6px;border-radius:2px;background:currentColor;opacity:.6}
+.months.one .d.ev1::before{display:none}
+/* fenêtre d'un événement ou d'un congé */
+dialog{border:1px solid var(--line);border-radius:18px;background:var(--card);color:var(--ink);padding:20px;width:460px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 24px);box-shadow:0 24px 60px rgba(0,0,0,.28)}
+dialog::backdrop{background:rgba(20,22,30,.38)}
+dialog form{display:grid;gap:14px}
+dialog [hidden]{display:none!important}
+.f{display:grid;gap:4px;font-size:13px;color:var(--mute)}
+.f input,.f select,.f textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:0 10px;min-height:44px;width:100%}
+.f textarea{padding:9px 10px;min-height:64px;resize:vertical}
+#fTitre{font-size:18px;font-weight:600}
+.when{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:10px}
+.when.full{grid-template-columns:1fr 1fr}
+.ck{display:flex;align-items:center;gap:10px;font-size:15px;min-height:32px;cursor:pointer}
+.ck input{width:20px;height:20px;accent-color:var(--accent)}
+dialog .seg button{min-height:40px;font-size:14px}
+dialog .seg.joined{justify-self:start}
+#fInfo{font-size:14px;font-weight:500}
+#fErr{color:var(--hol-ink);font-size:14px;font-weight:600}
+.dact{display:flex;gap:10px;align-items:center;justify-content:flex-end}
+.dact .link{min-height:44px;font-size:14px}
+#fDel{margin-right:auto;color:var(--hol-ink)}
+@media(max-width:960px){.mini{display:none}.next{border:0;padding:0}body[data-app=agenda] .stats{order:0}}
+@media(max-width:600px){
+  .agm .mh div{padding:6px 0;text-align:center}
+  .mw{min-height:84px}
+  .mw .ev{margin:0 1px;padding:0 3px;font-size:10px;border-radius:4px;height:18px;text-overflow:clip}
+  .mw .ev b{display:none}
+  .mhd{padding:2px 1px 0;justify-content:center}.mhd span{display:none}.mhd.hol .dn:not(.today){color:var(--hol-ink)}
+  .more{padding:0 3px;font-size:11px}
+  .week{--g:42px;height:calc(100dvh - var(--th,96px) - 20px)}
+  .lday{grid-template-columns:1fr}
+  .seg.cats{flex-wrap:nowrap;overflow-x:auto;max-width:100%;order:3}.seg.cats button{white-space:nowrap}
+}
+/* ===== 12. THÈMES DE VACANCES : icônes, bandeaux illustrés, cadre qui regroupe les jours ===== */
+.ic{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#themes button{padding:0 9px;color:color-mix(in srgb,var(--c) 70%,var(--ink))}
+#themes button[aria-pressed=true]{color:#fff}
+#themes .ic{width:22px;height:22px}
+.ban{position:relative;border:0;border-radius:9px;height:58px;padding:0;overflow:hidden;box-shadow:inset 0 0 0 1px rgba(0,0,0,.12);text-align:left;z-index:1}
+.ban:hover{filter:brightness(1.05)}
+.ban span{position:absolute;left:4px;bottom:4px;max-width:calc(100% - 8px);display:flex;align-items:center;gap:5px;padding:2px 8px 2px 4px;border-radius:7px;background:var(--c);color:#fff;font-size:12px;line-height:18px}
+.ban b{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.frise .ban{margin-bottom:8px}
+.frise .ban.one span{padding:2px;left:50%;transform:translateX(-50%)}
+.frise .ml{grid-column:1}
+.months.one .ban{align-self:end;height:84px;margin:6px;border-radius:10px}
+.months.one .d.tall{min-height:152px}
+.grp{pointer-events:none;border:2px solid var(--c);border-radius:12px;margin:-3px;position:relative;z-index:1}
+.grp.contl{border-left-style:dashed}.grp.contr{border-right-style:dashed}
+.grp span{position:absolute;left:-6px;top:-8px;width:20px;height:20px;border-radius:50%;background:var(--c);color:#fff;display:grid;place-items:center;box-shadow:0 0 0 1.5px var(--bg)}
+.grp .ic{width:14px;height:14px;stroke-width:2.2}
+.months.three .grp span,.months.six .grp span{width:26px;height:26px;left:-8px;top:-11px}
+.months.three .grp .ic,.months.six .grp .ic{width:18px;height:18px}
+.months.six{grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:32px}
+body[data-paint] .d{cursor:pointer}
+.ev .ic{width:14px;height:14px;vertical-align:-2px;margin-right:3px;color:color-mix(in srgb,var(--c) 75%,var(--ink))}
+.lday .ban{width:min(100%,520px);height:84px}
+#fTh button{padding:0 10px}
+.pic{display:flex;align-items:center;gap:14px}
+.pic div{width:160px;height:80px;border-radius:10px;flex:none}
+.pic p{margin:0;display:grid;justify-items:start}
+@media(max-width:600px){
+  #themes{overflow-x:auto}
+  .months.one .grid{gap:3px}
+  .months.one .d{min-height:62px;padding:5px}.months.one .d small{font-size:10px;overflow-wrap:anywhere}
+  .months.one .d.tall{min-height:118px}.months.one .ban{height:58px;margin:3px}
+  .months.one .dow{padding-left:4px;font-size:12px}
+  .pic div{width:110px;height:55px}
+}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}.d.pre,.d.set:hover{transform:none}}
 </style>
 </head>
 <body>
 <header class="wrap">
   <div class="top">
-    <h1 id="title">Mes congés</h1>
+    <h1 class="apps" id="apps"><button data-a="agenda">Agenda</button><button data-a="conges">Congés</button></h1>
     <div class="yearnav">
       <div class="skins" id="skins" role="group" aria-label="Thème"></div>
       <div class="seg views" id="views" role="group" aria-label="Vue"></div>
-      <div class="period"><button id="prev" aria-label="Période précédente">‹</button><span id="plabel"></span><button id="next" aria-label="Période suivante">›</button></div>
+      <div class="period"><button id="today" class="on-agenda">Aujourd'hui</button><button id="prev" aria-label="Période précédente">‹</button><span id="plabel"></span><button id="next" aria-label="Période suivante">›</button></div>
     </div>
   </div>
   <div class="status"><div class="savewrap">
@@ -309,31 +478,60 @@ h1{font-size:clamp(30px,4.4vw,42px);line-height:1.1;margin:0;font-weight:700;let
 
 <div class="tools">
   <div class="wrap">
-    <div class="seg joined" id="types" role="group" aria-label="Type de congé"></div>
-    <div class="seg joined" id="durs" role="group" aria-label="Durée"></div>
+    <button class="newbtn on-agenda" id="new" title="Nouvel événement ou congé (N)">+ Nouveau</button>
+    <div class="seg cats on-agenda" id="cats" role="group" aria-label="Catégories affichées"></div>
+    <div class="seg joined on-conges" id="types" role="group" aria-label="Type de congé"></div>
+    <div class="seg joined on-conges" id="durs" role="group" aria-label="Durée"></div>
+    <div class="seg joined on-conges" id="themes" role="group" aria-label="Thème des vacances"></div>
     <div class="seg acts">
       <button id="undo" disabled title="Annuler (Ctrl+Z)" aria-label="Annuler"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
-      <button id="raz" title="Remettre l'année à zéro" aria-label="Remettre l'année à zéro"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span></span></button>
+      <button id="raz" class="on-conges" title="Remettre l'année à zéro" aria-label="Remettre l'année à zéro"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/></svg><span></span></button>
     </div>
-    <div class="legend">
+    <div class="legend on-conges">
       <span><i class="sw" style="background:var(--we)"></i>Week-end</span>
       <span><i class="sw hd" style="background:var(--we)"></i>Férié</span>
       <span><i class="sw" style="background:color-mix(in srgb,var(--CP) 32%,var(--we))"></i>Pont</span>
-      <span class="hint">Cliquer ou glisser pour poser, recliquer pour retirer</span>
+      <span class="hint">Cliquer ou glisser pour poser, recliquer pour retirer. Un thème sur un congé l'habille en entier ; glisser pour inclure les week-ends.</span>
     </div>
   </div>
 </div>
 
 <div class="wrap layout">
-  <main><div class="months" id="months"></div></main>
+  <main><div class="on-agenda" id="agenda"></div><div class="on-conges"><div class="months" id="months"></div></div></main>
   <aside class="side" aria-label="Tableau de bord">
+    <div class="mini on-agenda" id="mini"></div>
+    <div class="next on-agenda" id="nextLeave"></div>
     <div class="stats" id="stats"></div>
-    <details class="fold" id="foldHols">
+    <details class="fold on-conges" id="foldHols">
       <summary><span id="holtitle">Jours fériés</span><span class="chev" aria-hidden="true"></span></summary>
       <div class="fbody"><div class="chips" id="hols"></div></div>
     </details>
   </aside>
 </div>
+
+<dialog id="dlg" aria-label="Événement ou congé">
+  <form id="form" autocomplete="off">
+    <div class="seg joined" id="fKind" role="group" aria-label="Que voulez-vous ajouter"><button type="button" data-k="ev">Événement</button><button type="button" data-k="leave">Congé</button></div>
+    <label class="f ek">Titre<input id="fTitre" maxlength="200" placeholder="Dentiste, réunion, dîner…"></label>
+    <div class="seg joined ek" id="fScope" role="group" aria-label="Quoi modifier"><button type="button" data-k="une">Cette fois seulement</button><button type="button" data-k="serie">Toute la série</button></div>
+    <div class="seg lk" id="fType" role="group" aria-label="Type de congé"></div>
+    <div class="when" id="fWhen">
+      <label class="f">Du<input type="date" id="fDu" required></label><label class="f tk">à<input type="time" id="fDe"></label>
+      <label class="f">Au<input type="date" id="fAu" required></label><label class="f tk">à<input type="time" id="fA"></label>
+    </div>
+    <label class="ck ek"><input type="checkbox" id="fAll">Toute la journée</label>
+    <div class="seg joined lk" id="fDur" role="group" aria-label="Durée"></div>
+    <div class="seg ek" id="fCat" role="group" aria-label="Catégorie"></div>
+    <div class="f" id="fThBox">Thème des vacances<div class="seg" id="fTh" role="group" aria-label="Thème des vacances"></div></div>
+    <div class="pic" id="fPic"><div id="fPicIm"></div><p><b id="fThName"></b><button type="button" class="link" id="fPicSet">Mettre ma photo</button><button type="button" class="link" id="fPicDel">Remettre le dessin</button></p><input type="file" id="fPicFile" accept="image/*" hidden></div>
+    <div class="when full ek" id="fRepBox"><label class="f">Répéter<select id="fRep"></select></label><label class="f" id="fJusqueBox">Jusqu'au (facultatif)<input type="date" id="fJusque"></label></div>
+    <label class="f ek">Lieu<input id="fLieu" maxlength="300"></label>
+    <label class="f ek">Notes<textarea id="fNote" maxlength="4000" rows="2"></textarea></label>
+    <div class="lk" id="fInfo" aria-live="polite"></div>
+    <div id="fErr" role="alert" hidden></div>
+    <div class="dact"><button type="button" class="link" id="fDel">Supprimer</button><button type="button" class="link" id="fCancel">Annuler</button><button class="newbtn">Enregistrer</button></div>
+  </form>
+</dialog>
 
 <script>
 {
@@ -344,33 +542,42 @@ if(window.opener&&/[#&](code|error)=/.test(location.hash)&&/state=/.test(locatio
    =================================================================== */
 const TYPES=[{k:'CP',n:'Congé payé'},{k:'RTT',n:'RTT'},{k:'SS',n:'Sans solde'},{k:'X',n:'Effacer'}];
 const DURS=[{k:'day',n:'Journée'},{k:'am',n:'Matin'},{k:'pm',n:'Après-midi'}];
-const VIEWS=[{k:'annee',n:'Année'},{k:'trimestre',n:'Trimestre'},{k:'mois',n:'Mois'},{k:'frise',n:'Frise'}];
+const VIEWS=[{k:'annee',n:'Année'},{k:'semestre',n:'Semestre'},{k:'trimestre',n:'Trimestre'},{k:'mois',n:'Mois'},{k:'frise',n:'Frise'}];
+const AVIEWS=[{k:'jour',n:'Jour'},{k:'semaine',n:'Semaine'},{k:'mois',n:'Mois'},{k:'liste',n:'À venir'}];
+const CATS=[{k:'travail',n:'Travail'},{k:'perso',n:'Perso'},{k:'sante',n:'Santé'},{k:'autre',n:'Autre'}];   // couleurs : --e-… dans les thèmes
+const REPEATS=[['','Jamais'],['jour','Tous les jours'],['ouvre','Du lundi au vendredi'],['semaine','Chaque semaine'],['2semaines','Toutes les 2 semaines'],['mois','Chaque mois'],['an','Chaque année']];
 const SKINS=[{k:'vibrant',n:'Warm & Vibrant',a:'#D96C52',b:'#36A58A'},{k:'ocean',n:'Ocean',a:'#3978C6',b:'#29A6A1'},{k:'nature',n:'Nature',a:'#B96F4E',b:'#4F9475'},{k:'midnight',n:'Midnight',a:'#202736',b:'#E47D63'}];
 const MONTHS=['Janvier','Février','Mars','Avril','Mai','Juin','Juillet','Août','Septembre','Octobre','Novembre','Décembre'];
 const ABBR=['Janv.','Févr.','Mars','Avr.','Mai','Juin','Juil.','Août','Sept.','Oct.','Nov.','Déc.'];
 const WEEKDAYS=['dim.','lun.','mar.','mer.','jeu.','ven.','sam.'];
 const LABEL={CP:'congé payé',RTT:'RTT',SS:'sans solde'};   // infobulles
 const SHORT={CP:'CP',RTT:'RTT',SS:'Sans solde'};           // texte dans les cases (vue Mois)
+const LONG={CP:'Congé payé',RTT:'RTT',SS:'Sans solde'};       // texte dans l'agenda
 const DEF={CP:25,RTT:11};                                  // droits par défaut d'une nouvelle année
-const LKEY='conges-simple-v1';                             // clé de sauvegarde dans le navigateur
+const LKEY='conges-simple-v1',AKEY='conges-agenda-v1';     // clés de sauvegarde dans le navigateur (congés, agenda)
 
 const $=id=>document.getElementById(id);
 const pad=n=>String(n).padStart(2,'0');
 const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());   // date locale "AAAA-MM-JJ"
+const esc=t=>String(t).replace(/[&<>"']/g,c=>`&#${c.charCodeAt(0)};`);   // texte saisi -> HTML sans danger
 const fmt=n=>String(n).replace('.',',');
 const pref=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){}};
 let mode='local';   // sauvegarde : 'local' | 'file' | 'github' (voir sections 10 à 12)
 const now=new Date();
-const todayIso=iso(now);
+let todayIso=iso(now);
 
 let year=now.getMonth()>=10?now.getFullYear()+1:now.getFullYear();   // à partir de novembre, on prépare l'année suivante
 let tool='CP',dur='day';    // outil choisi dans la barre
 let store={};               // toutes les données (voir le format en tête du fichier)
-let undoStack=[];
+let undoStack=[];           // {days: {année: jours d'avant}} pour les congés, {events: {id: événement d'avant}} pour l'agenda
+const pushUndo=u=>{undoStack.push(u);if(undoStack.length>50)undoStack.shift()};
+let app=pref('conges-app')==='conges'?'conges':'agenda';            // onglet affiché
+const hidden=new Set((pref('conges-hidden')||'').split(',').filter(Boolean));   // catégories masquées
 let db=null,uid=null,remoteLoaded={};   // sauvegarde en ligne (page publiée sur Claude)
 
 try{store=JSON.parse(localStorage.getItem(LKEY)||'{}')||{}}catch(e){store={}}
 const Y=y=>store[y]||(store[y]={totals:{...DEF},days:{}});
+const leaveOf=k=>{const v=((store[k.slice(0,4)]||{}).days||{})[k];return v&&(v.am||v.pm)?v:null};   // congé d'un jour, toutes années
 
 /* ===================================================================
    2. JOURS FÉRIÉS FRANÇAIS
@@ -381,7 +588,9 @@ function holidays(y){
   return [[new Date(y,0,1),'Jour de l\'an'],[add(1),'Lundi de Pâques'],[new Date(y,4,1),'Fête du travail'],[new Date(y,4,8),'Victoire 1945'],[add(39),'Ascension'],[add(50),'Lundi de Pentecôte'],[new Date(y,6,14),'Fête nationale'],[new Date(y,7,15),'Assomption'],[new Date(y,10,1),'Toussaint'],[new Date(y,10,11),'Armistice'],[new Date(y,11,25),'Noël']]
     .sort((a,b)=>a[0]-b[0]);
 }
-let HOL=new Map();   // "AAAA-MM-JJ" -> nom du férié, pour l'année affichée
+// "AAAA-MM-JJ" -> nom du férié, pour n'importe quelle année (calculé une fois par année)
+const holCache={};
+const HOL={get:k=>{const y=k.slice(0,4);return (holCache[y]||(holCache[y]=new Map(holidays(+y).map(([d,n])=>[iso(d),n])))).get(k)},has:k=>!!HOL.get(k)};
 const isWeekend=d=>d.getDay()===0||d.getDay()===6;
 const isOff=d=>isWeekend(d)||HOL.has(iso(d));
 
@@ -401,12 +610,16 @@ setSkin(skin);
 let view=pref('conges-view')||'annee';
 if(!VIEWS.some(v=>v.k===view))view='annee';
 let pm=year===now.getFullYear()?now.getMonth():0;   // mois affiché en vue Mois / Trimestre
-$('views').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;view=b.dataset.v;pref('conges-view',view);render()});
-// Flèches : changent d'année (Année, Frise), de mois (Mois) ou de trimestre
+$('views').addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+  if(app==='agenda'){query='';goAgenda(day,b.dataset.v);return}
+  view=b.dataset.v;pref('conges-view',view);render()});
+// Flèches : changent d'année (Année, Frise), de semestre, de trimestre ou de mois
 function shift(dir){
+  if(app==='agenda'){shiftAgenda(dir);return}
   if(view==='annee'||view==='frise')year+=dir;
   else{
-    let m=(view==='trimestre'?pm-pm%3:pm)+dir*(view==='mois'?1:3);
+    const step={semestre:6,trimestre:3,mois:1}[view];
+    let m=pm-pm%step+dir*step;
     if(m<0){m+=12;year--}else if(m>11){m-=12;year++}
     pm=m;
   }
@@ -417,34 +630,40 @@ function shift(dir){
    4. AFFICHAGE
    =================================================================== */
 function renderBars(){
-  $('views').innerHTML=VIEWS.map(v=>`<button data-v="${v.k}" aria-pressed="${view===v.k}">${v.n}</button>`).join('');
+  const cur=app==='agenda'?aview:view;
+  document.querySelectorAll('#apps button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.a===app));
+  $('cats').innerHTML=CATS.map(c=>`<button data-c="${c.k}" aria-pressed="${!hidden.has(c.k)}" title="Afficher ou masquer" style="--c:var(--e-${c.k})"><span class="dot"></span>${c.n}</button>`).join('');
+  $('views').innerHTML=(app==='agenda'?AVIEWS:VIEWS).map(v=>`<button data-v="${v.k}" aria-pressed="${cur===v.k}">${v.n}</button>`).join('');
   $('types').innerHTML=TYPES.map(t=>`<button data-t="${t.k}" aria-pressed="${tool===t.k}" style="--c:var(--${t.k});--ci:var(--${t.k}-ink)"><span class="dot${t.k==='X'?' clear':''}"></span>${t.n}</button>`).join('');
+  $('themes').innerHTML=THEMES.map(t=>`<button data-t="th:${t.k}" aria-pressed="${tool==='th:'+t.k}" title="${t.n}" aria-label="${t.n}" style="--c:${t.c};--ci:#fff">${svgIcon(t.k)}</button>`).join('');
+  document.body.toggleAttribute('data-paint',painting());
   $('durs').innerHTML=DURS.map(t=>`<button data-u="${t.k}" aria-pressed="${dur===t.k}">${t.n}</button>`).join('');
 }
 
 // Jours posés par type (une demi-journée compte 0,5)
-function count(y){
+const count=y=>countDays(Y(y).days);
+function countDays(days){
   const c={CP:0,RTT:0,SS:0};
-  for(const v of Object.values(Y(y).days)){if(v.am)c[v.am]+=.5;if(v.pm)c[v.pm]+=.5}
+  for(const v of Object.values(days)){if(v.am)c[v.am]+=.5;if(v.pm)c[v.pm]+=.5}
   return c;
 }
-function renderStats(){
-  const c=count(year),t=Y(year).totals;
+function renderStats(y=year){
+  const c=countDays((store[y]||{days:{}}).days),t=(store[y]||{totals:DEF}).totals;
   const line=(k,lab)=>{
     if(k==='SS')return `<div class="stat" style="--c:var(--SS)"><div class="lab"><span class="dot"></span>${lab}</div><div class="big">${fmt(c.SS)} <small>j</small></div></div>`;
     const left=t[k]-c[k],pc=t[k]?Math.min(100,c[k]/t[k]*100):0;
     return `<div class="stat" style="--c:var(--${k})"><div class="lab"><span class="dot"></span>${lab}</div><div class="big${left<0?' over':''}">${fmt(left)} <small>/ ${fmt(t[k])}</small></div>`
-      +`<div class="sub">${fmt(c[k])} posé${c[k]>1?'s':''} · droits <input type="number" step="0.5" min="0" id="tot-${k}" value="${t[k]}" aria-label="Droits ${lab} pour ${year}"></div><div class="bar"><i style="width:${pc}%"></i></div></div>`;
+      +`<div class="sub">${fmt(c[k])} posé${c[k]>1?'s':''}${app==='agenda'?' en '+y+'</div>':` · droits <input type="number" step="0.5" min="0" id="tot-${k}" value="${t[k]}" aria-label="Droits ${lab} pour ${y}"></div>`}<div class="bar"><i style="width:${pc}%"></i></div></div>`;
   };
   $('stats').innerHTML=line('CP','CP restants')+line('RTT','RTT restants')+line('SS','Sans solde');
 }
 
 // Pont : week-end ou férié encadré par des congés. Renvoie le type à utiliser pour la teinte, sinon null.
 function bridgeType(d){
-  const days=Y(year).days,step=n=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
+  const step=n=>{const x=new Date(d);x.setDate(x.getDate()+n);return x};
   let before=null,after=null;
-  for(let i=1;i<15;i++){const x=step(-i);if(!isOff(x)){const v=days[iso(x)];before=v&&v.pm;break}}
-  for(let i=1;i<15;i++){const x=step(i);if(!isOff(x)){const v=days[iso(x)];after=v&&v.am;break}}
+  for(let i=1;i<15;i++){const x=step(-i);if(!isOff(x)){const v=leaveOf(iso(x));before=v&&v.pm;break}}
+  for(let i=1;i<15;i++){const x=step(i);if(!isOff(x)){const v=leaveOf(iso(x));after=v&&v.am;break}}
   return before&&after?before:null;
 }
 // Couleur d'un jour posé (dégradé en diagonale si matin et après-midi diffèrent)
@@ -453,48 +672,63 @@ function setStyle(v){
   if(a===p)return `background:${a};color:var(--${v.am}-ink)`;
   return `background:linear-gradient(135deg,${a} 50%,${p} 50%);color:var(--ink);text-shadow:0 0 3px var(--card),0 0 3px var(--card)`;
 }
+let tall=new Set();   // vue Mois : jours des semaines qui portent un bandeau
+let oneOff={};   // rendez-vous non répétés de l'année affichée : jour -> titres
 // Une case du calendrier. mode 'big' (vue Mois) : affiche aussi le type et le nom du férié.
 function cell(d,mode){
   const k=iso(d),v=Y(year).days[k],i=d.getDate();
   const hol=HOL.get(k),we=isWeekend(d),set=!!(v&&(v.am||v.pm));
+  const evs=oneOff[k];
   const br=(hol||we)&&!set?bridgeType(d):null;
-  const cls=['d',hol&&'hol',we&&'we',br&&'bridge',k===todayIso&&'today',set&&'set'].filter(Boolean).join(' ');
+  const cls=['d',hol&&'hol',we&&'we',br&&'bridge',k===todayIso&&'today',set&&'set',evs&&'ev1',mode==='big'&&tall.has(k)&&'tall'].filter(Boolean).join(' ');
   const tip=[hol,br&&'pont',
     set&&v.am===v.pm&&LABEL[v.am]+' (journée)',
     set&&v.am!==v.pm&&v.am&&'matin '+LABEL[v.am],
-    set&&v.am!==v.pm&&v.pm&&'après-midi '+LABEL[v.pm]].filter(Boolean).join(' · ');
+    set&&v.am!==v.pm&&v.pm&&'après-midi '+LABEL[v.pm],...evs||[]].filter(Boolean).map(esc).join(' · ');
   let inner=String(i);
   if(mode==='big'){
     const t=set?(v.am===v.pm?SHORT[v.am]:[v.am&&SHORT[v.am]+' matin',v.pm&&SHORT[v.pm]+' aprèm'].filter(Boolean).join(' · ')):'';
-    inner=`<span>${i}</span>`+[t,hol].filter(Boolean).map(x=>`<small>${x}</small>`).join('');
+    inner=`<span>${i}</span>`+[t,hol,...evs||[]].filter(Boolean).map(x=>`<small>${esc(x)}</small>`).join('');
   }
+  const pos=mode==='frise'?'':`grid-area:${2+Math.floor(((new Date(year,d.getMonth(),1).getDay()+6)%7+i-1)/7)}/${(d.getDay()+6)%7+1};`;
   const style=br?`background:color-mix(in srgb,var(--${br}) 32%,var(--we))`:set?setStyle(v):'';
-  return `<button class="${cls}" data-d="${k}"${hol||we?' tabindex="-1" aria-disabled="true"':''} title="${tip}" aria-label="${i} ${MONTHS[d.getMonth()]}${tip?', '+tip:''}" style="${style}">${inner}</button>`;
+  return `<button class="${cls}" data-d="${k}"${hol||we?' tabindex="-1"':''} title="${tip}" aria-label="${i} ${MONTHS[d.getMonth()]}${tip?', '+tip:''}" style="${pos}${style}">${inner}</button>`;
 }
 function usedIn(m){let u=0;for(const [k,v] of Object.entries(Y(year).days))if(+k.slice(5,7)===m+1)u+=(v.am?.5:0)+(v.pm?.5:0);return u}
 function monthBlock(m,mode){
   const n=new Date(year,m+1,0).getDate(),offset=(new Date(year,m,1).getDay()+6)%7,u=usedIn(m);
   const names=mode==='big'?['Lun','Mar','Mer','Jeu','Ven','Sam','Dim']:'LMMJVSD'.split('');
-  let cells=names.map((x,j)=>`<div class="dow${j>4?' wk':''}">${x}</div>`).join('')+'<div class="empty"></div>'.repeat(offset);
+  let cells=names.map((x,j)=>`<div class="dow${j>4?' wk':''}">${x}</div>`).join('');
+  const first=iso(new Date(year,m,1)),last=iso(new Date(year,m,n)),at=k=>offset+diff(first,k),inMonth=sejours(first,last);
+  const area=(a,b)=>`grid-area:${2+Math.floor(at(a)/7)}/${at(a)%7+1}/auto/${at(b)%7+2}`;
+  if(mode==='big'){tall=new Set();for(const s of inMonth)for(const [a] of bands(s,first,last,offset))for(let i=0,k=addD(a,-(at(a)%7));i<7;i++)tall.add(addD(k,i))}
   for(let i=1;i<=n;i++)cells+=cell(new Date(year,m,i),mode);
+  // séjours : bandeau illustré en vue Mois, cadre avec icône dans les vues plus serrées
+  for(const s of inMonth)for(const [a,b] of bands(s,first,last,offset))
+    cells+=mode==='big'?banner(s,area(a,b)):`<div class="grp${a>s.du?' contl':''}${b<s.au?' contr':''}" style="--c:${TH[s.th].c};${area(a,b)}"><span>${svgIcon(s.th)}</span></div>`;
   return `<section class="month"><h2>${MONTHS[m]}<span>${u?fmt(u)+' j':''}</span></h2><div class="grid">${cells}</div></section>`;
 }
 function renderCalendar(){
   const el=$('months'),q=pm-pm%3;let h='';
+  oneOff={};for(const it of eventItems(`${year}-01-01`,`${year}-12-31`,e=>!e.rep&&!e.th&&!hidden.has(e.cat)))for(let k=it.s;k<=it.e;k=addD(k,1))(oneOff[k]=oneOff[k]||[]).push(it.t);
   if(view==='frise'){
     h='<div class="frise"><div class="fg"><div></div>';
     for(let i=1;i<=31;i++)h+=`<div class="hd">${i}</div>`;
     for(let m=0;m<12;m++){
       const n=new Date(year,m+1,0).getDate();
       h+=`<div class="ml">${ABBR[m]}</div>`;
-      for(let i=1;i<=31;i++)h+=i<=n?cell(new Date(year,m,i)):'<div></div>';
+      for(let i=1;i<=31;i++)h+=i<=n?cell(new Date(year,m,i),'frise'):'<div></div>';
+      const first=iso(new Date(year,m,1)),last=iso(new Date(year,m,n)),list=sejours(first,last);
+      if(list.length)h+='<div class="ml"></div>';
+      for(const s of list){const a=s.du<first?first:s.du,b=s.au>last?last:s.au,one=a===b;h+=banner(s,`grid-column:${+a.slice(8)+1}/${+b.slice(8)+2}`,one).replace('ban ',one?'ban one ':'ban ')}
     }
     h+='</div></div>';el.className='months fr';
   }else if(view==='mois'){h=monthBlock(pm,'big');el.className='months one'}
+  else if(view==='semestre'){for(let m=pm-pm%6;m<pm-pm%6+6;m++)h+=monthBlock(m);el.className='months six'}
   else if(view==='trimestre'){for(let m=q;m<q+3;m++)h+=monthBlock(m);el.className='months three'}
   else{for(let m=0;m<12;m++)h+=monthBlock(m);el.className='months'}
   el.innerHTML=h;
-  $('plabel').textContent=view==='mois'?MONTHS[pm]+' '+year:view==='trimestre'?`T${q/3+1} ${year}`:String(year);
+  $('plabel').textContent=view==='mois'?MONTHS[pm]+' '+year:view==='trimestre'?`T${q/3+1} ${year}`:view==='semestre'?`S${pm<6?1:2} ${year}`:String(year);
 }
 function renderHolidays(){
   const hs=holidays(year),weekdays=hs.filter(([d])=>!isWeekend(d)).length;
@@ -503,27 +737,61 @@ function renderHolidays(){
     return `<span class="chip${w?' wkd':''}${iso(d)<todayIso?' past':''}" title="${w?'Tombe un week-end':'Jour chômé en semaine'}"><b>${WEEKDAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()].toLowerCase()}</b>${n}${w?'<i>week-end</i>':''}</span>`}).join('');
 }
 function render(){
-  HOL=new Map(holidays(year).map(([d,n])=>[iso(d),n]));
-  $('title').textContent='Mes congés '+year;
-  renderBars();renderStats();renderCalendar();renderHolidays();
+  document.body.dataset.app=app;
+  renderBars();
+  if(app==='agenda'){renderAgenda();renderStats(+day.slice(0,4))}
+  else{renderStats();renderCalendar();renderHolidays()}
   $('undo').disabled=!undoStack.length;
 }
 
 /* ===================================================================
    5. POSER / RETIRER DES JOURS
    =================================================================== */
-function apply(keys){
-  const y=Y(year),before=JSON.stringify(y.days),halves=dur==='day'?['am','pm']:[dur];
-  let t=tool;
-  // un seul jour déjà posé à l'identique : on le retire
-  if(keys.length===1&&t!=='X'){const v=y.days[keys[0]];if(v&&halves.every(h=>v[h]===t))t='X'}
-  for(const k of keys){
-    const v={...(y.days[k]||{})};
-    for(const h of halves)v[h]=t==='X'?null:t;
-    if(!v.am&&!v.pm)delete y.days[k];else y.days[k]={am:v.am||null,pm:v.pm||null};
+// Calcule les jours après une suite de changements {keys, halves, t} (t = null : retirer), sans rien enregistrer
+function daysAfter(changes){
+  const out={};
+  for(const {keys,halves,t} of changes)for(const k of keys){
+    const y=k.slice(0,4),days=out[y]||(out[y]={...((store[y]||{}).days||{})}),v={...(days[k]||{})};
+    for(const h of halves)v[h]=t;
+    if(!v.am&&!v.pm)delete days[k];else days[k]={am:v.am||null,pm:v.pm||null};
   }
-  if(JSON.stringify(y.days)!==before){undoStack.push({year,days:before});if(undoStack.length>50)undoStack.shift();save()}
+  return out;
+}
+function changeLeave(changes,events={}){   // events : séjours modifiés en même temps
+  const after=daysAfter(changes),before={},evBefore={};
+  for(const y in after){
+    if(JSON.stringify(after[y])===JSON.stringify(Y(y).days))continue;
+    before[y]=Y(y).days;Y(y).days=after[y];save(y);
+  }
+  for(const id in events)evBefore[id]=ag[id]||null;
+  if(Object.keys(events).length)putEvents(events);
+  if(Object.keys(before).length||Object.keys(events).length)pushUndo({days:before,events:evBefore});
   render();
+}
+const painting=()=>tool.startsWith('th:')||tool==='X';   // outils qui agissent aussi sur les week-ends
+// Jours touchés par l'outil choisi : tous les jours pour un thème, les jours ouvrés pour un congé
+function toolKeys(a,b){
+  if(!tool.startsWith('th:'))return rangeKeys(a,b);
+  if(a>b)[a,b]=[b,a];
+  const out=[];for(;a<=b;a=addD(a,1))out.push(a);return out;
+}
+function apply(a,b){
+  if(a>b)[a,b]=[b,a];
+  if(tool.startsWith('th:')){
+    const th=tool.slice(3);
+    if(a===b){
+      const s=sejours(a,a)[0];
+      if(s&&s.th===th){changeLeave([],{[s.id]:null});return}          // recliquer retire le séjour
+      if(s){a=s.du;b=s.au}                                             // autre thème déjà là : on le remplace
+      else if(leaveOf(a)){const r=leaveRun(a,(v,k)=>v&&!sejours(k,k).length);a=r.s;b=r.e}   // congé sans thème : tout le congé, week-ends du milieu compris
+    }
+    changeLeave([],sejourChanges(a,b,th));return;
+  }
+  const keys=rangeKeys(a,b),halves=dur==='day'?['am','pm']:[dur];
+  let t=tool==='X'?null:tool;
+  // un seul jour déjà posé à l'identique : on le retire
+  if(keys.length===1&&t){const v=leaveOf(keys[0]);if(v&&halves.every(h=>v[h]===t))t=null}
+  changeLeave([{keys,halves,t}],tool==='X'&&dur==='day'?sejourChanges(a,b,null):{});
 }
 // Jours ouvrés entre deux dates (dans n'importe quel ordre)
 function rangeKeys(a,b){
@@ -535,7 +803,9 @@ function rangeKeys(a,b){
 }
 function undo(){
   const u=undoStack.pop();if(!u)return;
-  year=u.year;Y(year).days=JSON.parse(u.days);save();render();
+  if(u.events&&Object.keys(u.events).length)putEvents(u.events);
+  for(const y in u.days||{}){Y(y).days=u.days[y];save(y);if(app==='conges')year=+y}
+  render();
 }
 
 /* ===================================================================
@@ -543,10 +813,10 @@ function undo(){
    =================================================================== */
 const cal=$('months');
 let dragStart=null,dragEnd=null,lastPointer='';
-const dayFrom=el=>{const b=el&&el.closest&&el.closest('.d');return b&&!b.classList.contains('we')&&!b.classList.contains('hol')?b.dataset.d:null};
+const dayFrom=el=>{const b=el&&el.closest&&el.closest('.d');return b&&(painting()||!b.classList.contains('we')&&!b.classList.contains('hol'))?b.dataset.d:null};
 function preview(){
   cal.querySelectorAll('.pre').forEach(e=>e.classList.remove('pre'));
-  if(dragStart)for(const k of rangeKeys(dragStart,dragEnd))cal.querySelector(`[data-d="${k}"]`)?.classList.add('pre');
+  if(dragStart)for(const k of toolKeys(dragStart,dragEnd))cal.querySelector(`[data-d="${k}"]`)?.classList.add('pre');
 }
 addEventListener('pointerdown',e=>{lastPointer=e.pointerType},true);
 cal.addEventListener('pointerdown',e=>{
@@ -555,22 +825,23 @@ cal.addEventListener('pointerdown',e=>{
 });
 addEventListener('pointermove',e=>{
   if(!dragStart)return;
-  const k=dayFrom(document.elementFromPoint(e.clientX,e.clientY));
+  const k=dayFrom(document.elementsFromPoint(e.clientX,e.clientY).find(x=>x.matches('.d')));
   if(k&&k!==dragEnd){dragEnd=k;preview()}
 });
 addEventListener('pointerup',()=>{
   if(!dragStart)return;
-  const keys=rangeKeys(dragStart,dragEnd);dragStart=dragEnd=null;apply(keys);
+  const a=dragStart,b=dragEnd;dragStart=dragEnd=null;apply(a,b);
 });
 cal.addEventListener('click',e=>{
   if(lastPointer==='mouse'&&e.detail!==0)return;   // la souris est gérée ci-dessus
-  const k=dayFrom(e.target);if(k)apply([k]);
+  const k=dayFrom(e.target);if(k)apply(k,k);
 });
 
 /* ===================================================================
    7. BOUTONS ET RACCOURCIS
    =================================================================== */
 $('types').addEventListener('click',e=>{const b=e.target.closest('button');if(b){tool=b.dataset.t;renderBars()}});
+$('themes').addEventListener('click',e=>{const b=e.target.closest('button');if(b){tool=tool===b.dataset.t?'CP':b.dataset.t;renderBars()}});
 $('durs').addEventListener('click',e=>{const b=e.target.closest('button');if(b){dur=b.dataset.u;renderBars()}});
 $('stats').addEventListener('change',e=>{   // modification des droits
   const m=e.target.id.match(/^tot-(\w+)$/),v=parseFloat(e.target.value);
@@ -584,14 +855,14 @@ $('undo').addEventListener('click',undo);
 const raz=$('raz');let razArmed=false;
 function disarm(){razArmed=false;raz.classList.remove('armed');raz.lastElementChild.textContent=''}
 raz.addEventListener('click',()=>{
-  if(!razArmed){razArmed=true;raz.classList.add('armed');raz.lastElementChild.textContent=`Tout effacer en ${year} ?`;return}
+  if(!razArmed){razArmed=true;raz.classList.add('armed');raz.lastElementChild.textContent=`Retirer les congés de ${year} ?`;return}
   disarm();const y=Y(year);
-  if(Object.keys(y.days).length){undoStack.push({year,days:JSON.stringify(y.days)});y.days={};save();render()}
+  if(Object.keys(y.days).length){pushUndo({days:{[year]:y.days}});y.days={};save();render()}
 });
 raz.addEventListener('blur',disarm);
 addEventListener('keydown',e=>{
   if(e.key==='Escape')disarm();
-  if((e.ctrlKey||e.metaKey)&&e.key==='z'&&document.activeElement.tagName!=='INPUT'){e.preventDefault();undo()}
+  if((e.ctrlKey||e.metaKey)&&e.key==='z'&&!dlg.open&&!/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)){e.preventDefault();undo()}
 });
 // Encart des fériés : ouvert ou fermé selon la dernière fois
 const fold=$('foldHols');
@@ -603,28 +874,33 @@ new ResizeObserver(()=>document.documentElement.style.setProperty('--th',documen
 /* ===================================================================
    8. SAUVEGARDE : toujours dans le navigateur, et dans le compte Claude si la page est publiée
    =================================================================== */
-let saveTimer=null;
-function save(){
-  try{localStorage.setItem(LKEY,JSON.stringify(store))}catch(e){}
+const saveTimers={};
+function saveFiles(){   // modes fichier : tout est réécrit ensemble, congés et agenda
   if(mode==='file'){if(odCan)writeOd();else writeLinked()}
   if(mode==='github')writeGithub();
-  if(!db||!uid||!remoteLoaded[year])return;
-  clearTimeout(saveTimer);const y=year;
+}
+function save(y=year){
+  try{localStorage.setItem(LKEY,JSON.stringify(store))}catch(e){}
+  saveFiles();
+  if(!db||!uid||!remoteLoaded[y])return;
+  clearTimeout(saveTimers[y]);
   $('save').textContent='Enregistrement…';
-  saveTimer=setTimeout(async()=>{
+  saveTimers[y]=setTimeout(async()=>{
     try{await db.doc(`data/users/${uid}/y${y}`).set(JSON.parse(JSON.stringify(Y(y))));$('save').textContent='Enregistré'}
     catch(e){$('save').textContent='Hors ligne : enregistré sur cet appareil'}
   },400);
 }
-async function loadRemote(y){
+const loading={};   // une seule lecture à la fois par année
+const loadRemote=y=>loading[y]||(loading[y]=readRemote(y).finally(()=>{delete loading[y]}));
+async function readRemote(y){
   if(!db||!uid||remoteLoaded[y])return;
   try{
     const snap=await db.doc(`data/users/${uid}/y${y}`).get();
     if(snap.exists){const d=snap.data();store[y]={totals:{...DEF,...(d.totals||{})},days:{...(d.days||{})}};try{localStorage.setItem(LKEY,JSON.stringify(store))}catch(e){}}
     else if(snap.metadata&&snap.metadata.fromCache)return;   // pas encore de réponse fiable
     remoteLoaded[y]=true;
-    if(!snap.exists&&Object.keys(Y(y).days).length)save();   // première fois : on envoie ce qui est déjà dans le navigateur
-    if(y===year){render();$('save').textContent='Enregistré'}
+    if(!snap.exists&&store[y]&&Object.keys(store[y].days).length)save(y);   // première fois : on envoie ce qui est déjà dans le navigateur
+    if(app==='agenda'||y===year){render();$('save').textContent='Enregistré'}
   }catch(e){$('save').textContent='Hors ligne : enregistré sur cet appareil'}
 }
 (async()=>{
@@ -633,7 +909,7 @@ async function loadRemote(y){
     const [d,u]=await Promise.all([claude.use('db'),claude.use('user')]);
     if(!d||!u)return;
     const id=await u.id();if(!id)return;
-    db=d;uid=id;$('save').textContent='Chargement…';loadRemote(year);
+    db=d;uid=id;$('save').textContent='Chargement…';loadRemote(year);ensureYears();loadRemote(+todayIso.slice(0,4));watchAgenda();
     try{const ps=await db.doc(`data/users/${uid}/prefs`).get();const sk=ps.exists&&ps.data().skin;if(sk&&sk!==skin&&SKINS.some(t=>t.k===sk))setSkin(sk,true)}catch(e){}
   }catch(e){}
 })();
@@ -647,19 +923,24 @@ function flash(msg){   // message temporaire à la place du statut
   const el=$('save');el.dataset.prev=el.dataset.prev||el.textContent;el.textContent=msg;
   clearTimeout(flashTimer);flashTimer=setTimeout(()=>{el.textContent=el.dataset.prev;delete el.dataset.prev},4000);
 }
-function importText(txt){
+function importText(txt,linked){   // linked : fichier de sauvegarde lié (fait foi), sinon import ponctuel (s'ajoute à l'agenda)
   const o=JSON.parse(txt),years=o.annees||o,ok=t=>['CP','RTT','SS'].includes(t)?t:null;let n=0;
   for(const [y,v] of Object.entries(years)){
     if(!/^\d{4}$/.test(y)||!v||typeof v.days!=='object')continue;
     const days={};
     for(const [k,x] of Object.entries(v.days))if(/^\d{4}-\d\d-\d\d$/.test(k)&&x)days[k]={am:ok(x.am),pm:ok(x.pm)};
     store[y]={totals:{CP:+(v.totals&&v.totals.CP)||DEF.CP,RTT:+(v.totals&&v.totals.RTT)||DEF.RTT},days};n++;
-    remoteLoaded[y]=true;const cur=year;year=+y;save();year=cur;
+    remoteLoaded[y]=true;save(y);
   }
+  if(Array.isArray(o.agenda)){
+    const evs=byId(o.agenda);if(linked)mergeAgenda(evs);else putEvents(evs);
+    if(!n)n=-1;   // agenda seul, sans année de congés
+  }
+  if(o.photos){if(linked)mergePics(o.photos);else for(const [k,v] of Object.entries(okPics(o.photos)))setPic(k,v)}
   undoStack=[];render();return n;
 }
 $('saveJson').addEventListener('click',async()=>{
-  const txt=JSON.stringify({app:'conges-simple',version:1,exporte:new Date().toISOString(),annees:store},null,2);
+  const txt=fileJson();
   const filename=`mes-conges-${todayIso}.json`;
   let dl=null;try{dl=window.claude&&claude.use?await claude.use('downloads'):null}catch(e){}
   if(dl){try{await dl.save({filename,data:txt});flash('Fichier enregistré')}catch(e){flash('Enregistrement annulé')}return}
@@ -671,7 +952,7 @@ $('saveJson').addEventListener('click',async()=>{
 $('loadJson').addEventListener('click',()=>$('fileJson').click());
 $('fileJson').addEventListener('change',async e=>{
   const f=e.target.files[0];e.target.value='';if(!f)return;
-  try{const n=importText(await f.text());flash(n?`${n} année${n>1?'s':''} chargée${n>1?'s':''}`:'Aucune donnée de congés dans ce fichier')}
+  try{const n=importText(await f.text());flash(n<0?'Agenda chargé':n?`${n} année${n>1?'s':''} chargée${n>1?'s':''}`:'Rien à charger dans ce fichier')}
   catch(err){flash('Fichier illisible')}
 });
 
@@ -683,7 +964,8 @@ const canLink='showSaveFilePicker' in window&&window.top===window;   // pas dans
 // petit stockage IndexedDB pour se souvenir du fichier choisi
 function idb(mode,fn){return new Promise((ok,ko)=>{const o=indexedDB.open('conges',1);o.onupgradeneeded=()=>o.result.createObjectStore('h');
   o.onsuccess=()=>{try{const t=o.result.transaction('h',mode),r=fn(t.objectStore('h'));t.oncomplete=()=>ok(r&&r.result);t.onerror=()=>ko(t.error)}catch(e){ko(e)}};o.onerror=()=>ko(o.error)})}
-const fileJson=()=>JSON.stringify({app:'conges-simple',version:1,exporte:new Date().toISOString(),annees:store},null,2);
+const unsent=()=>Object.keys(dirty).length>0;   // des événements d'ici manquent encore dans le fichier
+const fileJson=(photos=true)=>JSON.stringify({app:'conges-simple',version:1,exporte:new Date().toISOString(),annees:store,agenda:Object.values(ag),...(photos?{photos:pics}:{})},null,2);
 function showLink(state){   // state : 'none' | 'resume' | 'on'
   $('linkFile').classList.toggle('on',state==='on');
   $('linkFile').textContent=state==='on'?`✓ ${fileHandle.name}`:state==='resume'?`Reprendre ${fileHandle.name}`:'Choisir le fichier…';
@@ -694,7 +976,7 @@ function writeLinked(){
   if(!fileHandle||$('linkFile').classList.contains('on')===false)return;
   clearTimeout(writeTimer);
   writeTimer=setTimeout(async()=>{
-    try{const w=await fileHandle.createWritable();await w.write(fileJson());await w.close();flash(`Enregistré dans ${fileHandle.name}`)}
+    try{const d={...dirty},w=await fileHandle.createWritable();await w.write(fileJson());await w.close();sent(d);flash(`Enregistré dans ${fileHandle.name}`)}
     catch(e){showLink('resume');flash('Fichier lié inaccessible : cliquez sur « Reprendre »')}
   },500);
 }
@@ -702,8 +984,8 @@ async function activate(){   // lit le fichier lié : s'il contient des congés 
   if(await fileHandle.requestPermission({mode:'readwrite'})!=='granted'){showLink('resume');return}
   showLink('on');
   const txt=(await (await fileHandle.getFile()).text()).trim();
-  let n=0;if(txt){try{n=importText(txt)}catch(e){}}
-  if(!n)writeLinked();else flash(`${fileHandle.name} chargé`);
+  let n=0;if(txt){try{n=importText(txt,true)}catch(e){}}
+  if(!n||unsent())writeLinked();else{clearTimeout(writeTimer);flash(`${fileHandle.name} chargé`)}
 }
 if(canLink){
   idb('readonly',st=>st.get('file')).then(h=>{if(h){fileHandle=h;showLink('resume')}}).catch(()=>{});
@@ -724,7 +1006,8 @@ if(canLink){
 }
 
 /* ===================================================================
-   11. GITHUB — fichier JSON dans un dépôt, via l'API (lecture puis commit à chaque changement)
+   11. GITHUB — fichier JSON dans un dépôt, via l'API (lecture puis commit à chaque changement).
+   Les photos personnelles n'y sont jamais envoyées : le dépôt peut être public.
    =================================================================== */
 let gh=JSON.parse(pref('conges-github')||'null'),ghSha=null,ghOn=false,ghTimer=null;
 const ghUrl=()=>`https://api.github.com/repos/${gh.repo}/contents/${gh.path.split('/').map(encodeURIComponent).join('/')}`;
@@ -742,11 +1025,11 @@ async function ghGet(){   // renvoie le texte du fichier, ou '' s'il n'existe pa
   const j=await r.json();ghSha=j.sha;return unb64(j.content||'');
 }
 async function ghPut(retry=true){
-  const body={message:'Mise à jour des congés',content:b64(fileJson()),branch:gh.branch};if(ghSha)body.sha=ghSha;
+  const d={...dirty},body={message:'Mise à jour de l’agenda et des congés',content:b64(fileJson(false)),branch:gh.branch};if(ghSha)body.sha=ghSha;
   const r=await fetch(ghUrl(),{method:'PUT',headers:{...ghHead(),'Content-Type':'application/json'},body:JSON.stringify(body)});
   if((r.status===409||r.status===422)&&retry){await ghGet();return ghPut(false)}   // fichier modifié ailleurs : on reprend sa version (sha)
   if(!r.ok)throw new Error(r.status);
-  ghSha=(await r.json()).content.sha;
+  ghSha=(await r.json()).content.sha;sent(d);
 }
 function writeGithub(){
   if(!ghOn)return;
@@ -760,9 +1043,9 @@ async function ghConnect(){
   flash('Connexion à GitHub…');
   try{
     const txt=(await ghGet()).trim();ghOn=true;showGh();
-    let n=0;if(txt){try{n=importText(txt)}catch(e){}}
+    let n=0;if(txt){try{n=importText(txt,true)}catch(e){}}
     clearTimeout(ghTimer);   // le chargement vient de GitHub : inutile de le réécrire
-    if(n)flash(`${gh.path} chargé depuis GitHub`);else{await ghPut();flash('Fichier créé sur GitHub')}
+    if(n&&unsent())writeGithub();else if(n)flash(`${gh.path} chargé depuis GitHub`);else{await ghPut();flash('Fichier créé sur GitHub')}
   }catch(e){
     ghOn=false;showGh();const c=+e.message;
     flash(c===401?'GitHub : jeton refusé':c===403?'GitHub : droits insuffisants sur ce dépôt':c===404?'GitHub : dépôt introuvable':'GitHub inaccessible');
@@ -820,8 +1103,9 @@ async function odGet(){
   if(r.status===404)return '';if(!r.ok)throw new Error(r.status);return r.text();
 }
 async function odPut(){
-  const r=await fetch(odUrl(),{method:'PUT',headers:{Authorization:'Bearer '+await odAccess(),'Content-Type':'application/json'},body:fileJson()});
+  const d={...dirty},r=await fetch(odUrl(),{method:'PUT',headers:{Authorization:'Bearer '+await odAccess(),'Content-Type':'application/json'},body:fileJson()});
   if(!r.ok)throw new Error(r.status);
+  sent(d);
 }
 function writeOd(){
   if(!odOn)return;
@@ -835,9 +1119,9 @@ async function odConnect(){
   flash('Connexion à OneDrive…');
   try{
     const txt=(await odGet()).trim();odOn=true;showOd();
-    let n=0;if(txt){try{n=importText(txt)}catch(e){}}
+    let n=0;if(txt){try{n=importText(txt,true)}catch(e){}}
     clearTimeout(odTimer);   // le chargement vient de OneDrive : inutile de le réécrire
-    if(n)flash('Chargé depuis OneDrive');else{await odPut();flash('Fichier créé dans OneDrive')}
+    if(n&&unsent())writeOd();else if(n)flash('Chargé depuis OneDrive');else{await odPut();flash('Fichier créé dans OneDrive')}
   }catch(e){odOn=false;showOd();flash(e.message==='login'?'Connexion OneDrive expirée : cliquez sur « Reconnecter »':'OneDrive inaccessible')}
 }
 function odPopup(w){   // ouvre la page de connexion Microsoft dans la popup et attend son retour sur cette page
@@ -909,6 +1193,550 @@ if(window.top===window){   // dans la page Claude, la sauvegarde passe par le co
     else if(mode==='file'){if(!odCan)$('linkFile').click();else if(odSession())odConnect()}
   });
 }else{$('spTitle').hidden=true;$('spNote').hidden=false;$('save').textContent='Enregistré'}
+
+/* ===================================================================
+   13 bis. THÈMES DE VACANCES : une icône et une image par thème
+   Pour en ajouter un : copier une ligne, changer k (sans accent), n (nom), c (couleur),
+   icon (dessin blanc 24×24) et scene (dessin 240×120 qui se répète en largeur).
+   Un séjour est un événement de l'agenda avec un champ "th" : il regroupe des jours, week-ends compris.
+   Une photo personnelle peut remplacer le dessin d'un thème (localStorage "conges-photos").
+   =================================================================== */
+const rep=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('');
+const crowd=(c,y=120)=>rep(9,i=>`<circle cx="${i*27+12}" cy="${y-13-(i*7%9)}" r="9" fill="${c}"/><path d="M${i*27-3} ${y+4}q15-24 30 0z" fill="${c}"/>`);
+const THEMES=[
+{k:'velo',n:'Vélo',c:'#2F7F86',
+ icon:'<circle cx="6" cy="16" r="4"/><circle cx="18" cy="16" r="4"/><path d="M6 16l4-7h6l2 7M10 9l3 7h-7M13 16l3-7M8.500 6.500h3M16 9V6h2.500"/>',
+ scene:`<path fill="#CDE7E6" d="M0 0h240v120H0z"/><circle cx="196" cy="28" r="14" fill="#F6C65B"/><path d="M0 78L38 34l26 28 34-42 48 52 30-26 64 54v40H0z" fill="#7FB3AE"/><path d="M98 20l-13 16 9-3 7 6 8-7z" fill="#fff"/><path d="M0 84q60-22 120-4t120 4v36H0z" fill="#8DB465"/><path d="M0 98h240v22H0z" fill="#5C6670"/><path d="M8 110h26M68 110h26M128 110h26M188 110h26" stroke="#fff" stroke-width="2.500"/><g fill="none" stroke="#1F2430" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><circle cx="88" cy="90" r="13"/><circle cx="128" cy="90" r="13"/><path d="M88 90l12-21h20l8 21M100 69l9 21H88M109 90l11-21M120 69l-1-6h6"/><path d="M99 62l-1 14 10 13" stroke="#D96C52" stroke-width="5"/><path d="M98 60l16-14 8 16" stroke="#F2B441" stroke-width="7"/></g><circle cx="119" cy="37" r="6.500" fill="#E9B48C"/><path d="M111 36q3-10 15-4l-1 4z" fill="#D96C52"/>`},
+{k:'padel',n:'Padel',c:'#2D69B3',
+ icon:'<path d="M12 2.500c4 0 6 3 6 6.500 0 3-2 5-4.500 7h-3C8 14 6 12 6 9c0-3.500 2-6.500 6-6.500z"/><path d="M12 16v5.500M10 7h.01M14 7h.01M12 9.500h.01M10 12h.01M14 12h.01" stroke-width="2.200"/>',
+ scene:`<path fill="#BFD9EE" d="M0 0h240v60H0z"/><path fill="#2D69B3" d="M0 60h240v60H0z"/><path d="M0 8h240M0 60h240${rep(6,i=>`M${i*40+20} 8v52`)}" stroke="#4C5C70" stroke-width="3"/><path d="M20 14l14 0-22 40H0V34z" fill="#fff" opacity=".4"/><path d="M0 98h240M120 60v60" stroke="#fff" stroke-width="3"/><g transform="rotate(28 84 60)"><path d="M84 14c18 0 26 13 26 27 0 13-10 21-18 29H76c-8-8-18-16-18-29 0-14 8-27 26-27z" fill="#1F2430"/><path d="M79 70h10v32H79z" fill="#E4572E"/><g fill="#BFD9EE">${rep(9,i=>`<circle cx="${72+i%3*12}" cy="${30+Math.floor(i/3)*11}" r="2.600"/>`)}</g></g><circle cx="164" cy="42" r="11" fill="#D9E84A"/><path d="M155 36q9 5 6 16M173 48q-9-5-6-16" stroke="#fff" stroke-width="2" fill="none"/>`},
+{k:'tennis',n:'Tennis',c:'#C2592F',
+ icon:'<ellipse cx="14" cy="8.500" rx="5" ry="6.500" transform="rotate(35 14 8.500)"/><path d="M10 13.500L4 21M11 6l6.500 5M13.500 3.500l5 4M16.500 4.500l-6 8"/><circle cx="19.500" cy="18.500" r="1.800"/>',
+ scene:`<path fill="#3F7D58" d="M0 0h240v40H0z"/><path fill="#CC6B3F" d="M0 40h240v80H0z"/><path d="M0 112h240M60 78v34M180 78v34" stroke="#fff" stroke-width="3"/><path d="M0 46h240v32H0z" fill="#fff" opacity=".18"/><path d="M0 54h240M0 62h240M0 70h240${rep(30,i=>`M${i*8+4} 46v32`)}" stroke="#2A3A30" stroke-width=".8" opacity=".7"/><path d="M0 46h240" stroke="#fff" stroke-width="5"/><g transform="rotate(-32 130 62)"><ellipse cx="130" cy="42" rx="21" ry="28" fill="#fff" fill-opacity=".3" stroke="#1F2430" stroke-width="5"/><path d="M118 20v44M126 15v54M134 15v54M142 20v44M110 32h40M109 42h42M110 52h40" stroke="#fff" stroke-width="1.300"/><path d="M122 67l8 11 8-11M130 78v34" stroke="#1F2430" stroke-width="6" fill="none"/></g><circle cx="72" cy="34" r="12" fill="#D9E84A"/><path d="M62 27q9 6 6 18M82 41q-9-6-6-18" stroke="#fff" stroke-width="2" fill="none"/>`},
+{k:'hellfest',n:'Hellfest',c:'#A62A1E',
+ icon:'<path d="M12 2.500c1 4 6 6 6 11.500a6 6 0 0 1-12 0c0-2.500 1.500-4 2.500-5.500.5 1.500 1 2 2 2.500C10 8 10.500 5 12 2.500z"/><path d="M12 20c-1.700 0-2.500-1.200-2.500-2.500S11 15.500 12 14c1 1.500 2.500 2.200 2.500 3.500S13.700 20 12 20z"/>',
+ scene:`<path fill="#2B1214" d="M0 0h240v120H0z"/><path fill="#5E1A18" d="M0 56h240v64H0z"/>${rep(6,i=>`<path d="M${i*40} 104q-2-${26+i*13%22} 14-${52+i*17%26}q-1 20 9 28t2 28z" fill="#E4572E"/><path d="M${i*40+6} 106q0-20 8-32q2 14 6 18t0 16z" fill="#F6B73C"/>`)}<g transform="rotate(38 120 56)"><path d="M116 0h8v62h-8z" fill="#D8C3A5"/><path d="M113-12h14l-3 14h-8z" fill="#111"/><path d="M120 54L94 40l10 34-14 24 30-10 30 10-14-24 10-34z" fill="#111" stroke="#F3EDE4" stroke-width="2.500"/><path d="M112 68h16M112 76h16" stroke="#F3EDE4" stroke-width="3"/></g>${crowd('#120708',124)}`},
+{k:'bayonne',n:'Fêtes de Bayonne',c:'#C8202F',
+ icon:'<path d="M2.500 13.500C2.500 9 7 6 12 6s9.500 3 9.500 7.500c-3.500 2-15.500 2-19 0zM12 6l1-3M6.500 15v3.500h11V15"/>',
+ scene:`<path fill="#BFE0EA" d="M0 0h240v120H0z"/>${rep(4,i=>{const x=i*60,c=['#C8202F','#2F6B45','#8C2A22','#C8202F'][i];return `<path d="M${x} 34l30-18 30 18v86H${x}z" fill="#FBF7EE"/><path d="M${x-2} 36l32-20 32 20" fill="none" stroke="#A4492F" stroke-width="5"/><path d="M${x+1} 40v80M${x+59} 40v80M${x} 60h60M${x+30} 36v24" stroke="${c}" stroke-width="3"/><path d="M${x+10} 66h14v18H${x+10}zM${x+36} 66h14v18H${x+36}z" fill="${c}"/>`})}<path d="M0 6q60 26 120 0t120 0" fill="none" stroke="#1F2430" stroke-width="1.500"/>${rep(12,i=>`<path d="M${i*20+4} ${i%6===0||i%6===5?10:17}h12l-6 12z" fill="${['#C8202F','#fff','#2F6B45'][i%3]}"/>`)}${rep(8,i=>{const x=i*30+15,y=94-i*5%8;return `<path d="M${x-14} 122q0-20 14-20t14 20z" fill="#fff"/><circle cx="${x}" cy="${y}" r="8" fill="${['#E9B48C','#C98D63','#F0C6A2'][i%3]}"/><path d="M${x-8} ${y-2}q8-14 16 0z" fill="#C8202F"/><path d="M${x-9} ${y+7}h18l-9 13z" fill="#C8202F"/>`})}`},
+{k:'plage',n:'Plage',c:'#1F8FA8',
+ icon:'<path d="M3 12a9 9 0 0 1 18 0c-1.500-1.500-4.500-1.500-6 0-1.500-1.500-4.500-1.500-6 0-1.500-1.500-4.500-1.500-6 0zM12 3v18M7 21h10"/>',
+ scene:`<path fill="#BDE6F0" d="M0 0h240v120H0z"/><circle cx="54" cy="26" r="15" fill="#F9C74F"/><path fill="#2A9DB5" d="M0 48h240v40H0z"/><path d="M0 60q15-7 30 0t30 0 30 0 30 0 30 0 30 0 30 0 30 0" fill="none" stroke="#fff" stroke-width="2.500" opacity=".7"/><path d="M0 84q30-12 60 0t60 0 60 0 60 0v36H0z" fill="#fff"/><path d="M0 90q30-12 60 0t60 0 60 0 60 0v30H0z" fill="#F2D49B"/><path d="M18 50l16-26v26zM36 50V28l12 22zM14 52h38l-6 7H20z" fill="#fff"/><g transform="rotate(10 158 70)"><path d="M156 30h4v80h-4z" fill="#7A5B3E"/><path d="M116 58a42 38 0 0 1 84 0z" fill="#E4572E"/><path d="M137 58q2-30 21-38 19 8 21 38z" fill="#fff"/><path d="M150 58q0-26 8-38 8 12 8 38z" fill="#E4572E"/></g><path d="M84 104l46-6 4 8-46 7z" fill="#2F6B85"/><circle cx="216" cy="104" r="8" fill="#fff"/><path d="M216 96a8 8 0 0 1 7 12z" fill="#E4572E"/>`},
+{k:'concert',n:'Concert',c:'#B4741A',
+ icon:'<circle cx="7" cy="18" r="3"/><circle cx="17" cy="16" r="3"/><path d="M10 18V6l10-2v12M10 9.500l10-2"/>',
+ scene:`<path fill="#183642" d="M0 0h240v120H0z"/><path d="M40 0L-10 110h90zM120 0L70 110h100zM200 0l-40 110h90z" fill="#F6C65B" opacity=".28"/><path d="M80 0L10 110h70zM160 0l10 110h70z" fill="#36A58A" opacity=".28"/><path d="M0 0h240v8H0z" fill="#0E2028"/>${rep(6,i=>`<circle cx="${i*40+20}" cy="10" r="6" fill="#FFE7A8"/>`)}<path d="M0 90h240v30H0z" fill="#0E2028"/><path d="M120 46v46M104 92h32" stroke="#D9DEE3" stroke-width="4" stroke-linecap="round"/><g transform="rotate(-28 120 40)"><rect x="110" y="16" width="20" height="28" rx="10" fill="#D9DEE3"/><path d="M110 28h20M110 35h20M120 16v24" stroke="#7B8790" stroke-width="1.500"/><path d="M114 44h12l-3 22h-6z" fill="#E4572E"/></g><g fill="#F6C65B"><path d="M52 40v24a6 5 0 1 1-3-4V36l18-4v24a6 5 0 1 1-3-4V38zM186 50V28h3q1 6 8 9-1 6-4 8 1-6-4-7v14a6 5 0 1 1-3-2z"/></g>${crowd('#07141A',122)}`}
+];
+const TH=Object.fromEntries(THEMES.map(t=>[t.k,t]));
+const svgIcon=k=>`<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">${TH[k].icon}</svg>`;
+let pics={},picDirty=new Set();   // photos personnelles : {thème: image réduite en data:}
+const okPics=o=>Object.fromEntries(Object.entries(o||{}).filter(([k,v])=>TH[k]&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(v)));
+try{pics=okPics(JSON.parse(localStorage.getItem('conges-photos')||'{}'))}catch(e){}
+const picStyle=document.head.appendChild(document.createElement('style'));
+function paintPics(){
+  picStyle.textContent=THEMES.map(t=>pics[t.k]?`.sc-${t.k}{background:${t.c} url("${pics[t.k]}") 0 50%/auto 100% no-repeat}`
+    :`.sc-${t.k}{background:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 120" width="240" height="120">${t.scene}</svg>`)}") 50% 50%/auto 100% repeat-x}`).join('\n');
+}
+paintPics();
+function mergePics(o){const n=okPics(o);for(const k of picDirty)if(pics[k])n[k]=pics[k];else delete n[k];pics=n;keepPics()}
+function keepPics(){try{localStorage.setItem('conges-photos',JSON.stringify(pics))}catch(e){flash('Photo trop lourde pour ce navigateur')}paintPics()}
+async function pushPics(){
+  if(!picCol)return;
+  try{for(const k of [...picDirty]){const v=pics[k];if(v)await picCol.doc(k).set({img:v});else await picCol.doc(k).delete();if(pics[k]===v)picDirty.delete(k)}}
+  catch(e){$('save').textContent='Photo enregistrée sur cet appareil seulement'}
+}
+let picCol=null;
+function setPic(k,data){if(data)pics[k]=data;else delete pics[k];picDirty.add(k);keepPics();saveFiles();pushPics()}
+// Réduit la photo à 800×400 au plus (recadrée au centre) : quelques dizaines de Ko
+async function shrink(file){
+  const url=URL.createObjectURL(file);
+  try{
+    const im=new Image();im.src=url;await im.decode();
+    const w=Math.min(im.width,im.height*2),h=w/2,c=document.createElement('canvas');c.width=Math.min(800,w);c.height=c.width/2;
+    c.getContext('2d').drawImage(im,(im.width-w)/2,(im.height-h)/2,w,h,0,0,c.width,c.height);
+    return c.toDataURL('image/jpeg',.78);
+  }finally{URL.revokeObjectURL(url)}
+}
+
+// Séjours de l'agenda qui touchent une période
+const sejours=(a,b)=>Object.values(ag).filter(e=>e.th&&e.du<=b&&e.au>=a).sort((x,y)=>x.du<y.du?-1:1);
+// Changements à faire pour poser un thème (ou l'effacer : th = null) sur une période. Renvoie {id: événement ou null}
+function sejourChanges(a,b,th,titre){
+  const out={};let name=titre||(th&&TH[th].n);
+  for(const s of sejours(addD(a,-1),addD(b,1))){
+    if(th&&s.th===th&&!titre){if(s.du<a)a=s.du;if(s.au>b)b=s.au;name=s.titre;out[s.id]=null;continue}   // même thème, voisin : on fusionne
+    if(s.du>b||s.au<a)continue;
+    out[s.id]=null;
+    if(s.du<a)out[s.id]={...s,au:addD(a,-1)};
+    if(s.au>b){const id=s.du<a?newId():s.id;out[id]={...s,id,du:addD(b,1)}}
+  }
+  if(th){const id=newId();out[id]=cleanEv({id,titre:name,du:a,au:b,cat:'perso',th})}
+  return out;
+}
+// Découpe un séjour en bandes : une par semaine (grille) — renvoie [début, fin, première bande ?]
+function bands(s,first,last,offset){
+  const out=[];let a=s.du<first?first:s.du;const end=s.au>last?last:s.au;
+  while(a<=end){const col=(diff(first,a)+offset)%7,b=addD(a,Math.min(6-col,diff(a,end)));out.push([a,b]);a=addD(b,1)}
+  return out;
+}
+const banner=(s,area,small)=>`<button class="ban sc-${s.th}" data-sj="${s.id}" title="${esc(s.titre)} · modifier" style="${area}"><span style="--c:${TH[s.th].c}">${svgIcon(s.th)}${small?'':`<b>${esc(s.titre)}</b>`}</span></button>`;
+
+/* ===================================================================
+   14. AGENDA : données
+   Un événement : {id, titre, du, au, de, a, cat, lieu, note, rep, jusque, sauf}
+     du / au : premier et dernier jour · de / a : heures "HH:MM", ou null = toute la journée
+     th : thème de vacances (séjour), ou '' pour un événement ordinaire
+     rep : '' ou une clé de REPEATS · jusque : fin de la répétition · sauf : jours retirés de la série
+   =================================================================== */
+const D=k=>new Date(k+'T12:00');
+const addD=(k,n)=>{const d=D(k);d.setDate(d.getDate()+n);return iso(d)};
+const diff=(a,b)=>Math.round((D(b)-D(a))/864e5);
+const mins=t=>+t.slice(0,2)*60+ +t.slice(3);
+const hm=n=>pad(Math.floor(n/60))+':'+pad(n%60);
+const hfr=t=>t.replace(':','h').replace(/h00$/,'h').replace(/^0(\d)/,'$1');   // "09:00" -> "9h"
+const monday=k=>addD(k,-((D(k).getDay()+6)%7));
+const newId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const dayName=k=>{const d=D(k);return `${WEEKDAYS[d.getDay()]} ${d.getDate()} ${ABBR[d.getMonth()].toLowerCase()}`};
+
+function cleanEv(o){   // ne garde que des valeurs valides (fichier importé, autre version de la page)
+  const day=x=>/^\d{4}-\d\d-\d\d$/.test(x)&&!isNaN(D(x)),hour=x=>/^([01]\d|2[0-3]):[0-5]\d$/.test(x),txt=(x,n)=>typeof x==='string'?x.slice(0,n):'';
+  if(!o||!/^[\w-]{1,60}$/.test(o.id)||!day(o.du))return null;
+  const timed=hour(o.de)&&hour(o.a);
+  return {id:o.id,titre:txt(o.titre,200)||'Sans titre',du:o.du,au:day(o.au)&&o.au>=o.du?o.au:o.du,de:timed?o.de:null,a:timed?o.a:null,
+    cat:CATS.some(c=>c.k===o.cat)?o.cat:'autre',th:TH[o.th]?o.th:'',lieu:txt(o.lieu,300),note:txt(o.note,4000),
+    rep:REPEATS.some(r=>r[0]===o.rep)?o.rep:'',jusque:day(o.jusque)?o.jusque:'',sauf:Array.isArray(o.sauf)?o.sauf.filter(day):[]};
+}
+const byId=list=>{const m={};for(const o of list||[]){const e=cleanEv(o);if(e)m[e.id]=e}return m};
+let ag={},dirty={},seq=0;   // dirty : événements modifiés ici et pas encore enregistrés dans la sauvegarde en ligne ou le fichier
+try{const o=JSON.parse(localStorage.getItem(AKEY)||'{}');ag=byId(o.agenda);for(const id in o.dirty||{})dirty[id]=++seq}catch(e){}
+const keepAgenda=()=>{try{localStorage.setItem(AKEY,JSON.stringify({agenda:Object.values(ag),dirty}))}catch(e){}};
+const sent=copy=>{for(const id in copy)if(dirty[id]===copy[id])delete dirty[id];keepAgenda()};
+
+function putEvents(changes){   // {id: événement, ou null pour supprimer}
+  for(const [id,e] of Object.entries(changes)){if(e)ag[id]=e;else delete ag[id];dirty[id]=++seq}
+  keepAgenda();saveFiles();pushAgenda();
+}
+function commitEvents(changes){
+  const before={};for(const id in changes)before[id]=ag[id]||null;
+  pushUndo({events:before});putEvents(changes);render();
+}
+// Contenu venu d'ailleurs : il remplace l'agenda, sauf ce qui a été modifié ici entre-temps
+function mergeAgenda(remote){
+  for(const id in dirty){if(ag[id])remote[id]=ag[id];else delete remote[id]}
+  ag=remote;keepAgenda();
+}
+// Compte Claude : un document par événement
+let agCol=null,agReady=false,pushing=false,pushTimer=null;
+function watchAgenda(){
+  agCol=db.collection(`data/users/${uid}/lists/agenda`);
+  agCol.onSnapshot(s=>{
+    if(s.metadata&&s.metadata.fromCache)return;
+    mergeAgenda(byId(s.docs.map(d=>({...d.data(),id:d.id}))));agReady=true;
+    if(!drag)render();
+    pushAgenda();
+  },()=>{$('save').textContent='Hors ligne : enregistré sur cet appareil'});
+  picCol=db.collection(`data/users/${uid}/lists/photos`);
+  picCol.onSnapshot(s=>{if(s.metadata&&s.metadata.fromCache)return;mergePics(Object.fromEntries(s.docs.map(d=>[d.id,d.data().img])));pushPics()},()=>{});
+}
+function pushAgenda(){
+  if(!agReady||!Object.keys(dirty).length)return;
+  $('save').textContent='Enregistrement…';
+  clearTimeout(pushTimer);pushTimer=setTimeout(async()=>{
+    if(pushing){pushAgenda();return}
+    pushing=true;
+    try{
+      for(const id of Object.keys(dirty)){const n=dirty[id],doc=agCol.doc(id);if(ag[id])await doc.set(JSON.parse(JSON.stringify(ag[id])));else await doc.delete();sent({[id]:n})}
+      $('save').textContent='Enregistré';
+    }catch(e){$('save').textContent='Hors ligne : enregistré sur cet appareil'}
+    pushing=false;
+  },400);
+}
+
+/* ===================================================================
+   15. AGENDA : ce qu'il y a à afficher entre deux dates
+   =================================================================== */
+function starts(ev,from,to){   // premiers jours de chaque occurrence qui touche la période
+  const lo=addD(from,-diff(ev.du,ev.au)),out=[];
+  if(!ev.rep)return ev.du>=lo&&ev.du<=to?[ev.du]:out;
+  const last=ev.jusque&&ev.jusque<to?ev.jusque:to,add=k=>{if(k>=lo&&!ev.sauf.includes(k))out.push(k)};
+  if(ev.rep==='mois'||ev.rep==='an'){
+    const b=D(ev.du),l=D(lo),y=b.getFullYear(),step=ev.rep==='an'?12:1;
+    for(let i=Math.max(0,Math.floor(((l.getFullYear()-y)*12+l.getMonth()-b.getMonth())/step));;i++){
+      const m=b.getMonth()+i*step,k=iso(new Date(y,m,Math.min(b.getDate(),new Date(y,m+1,0).getDate())));   // le 31 devient le dernier jour du mois
+      if(k>last)break;add(k);
+    }
+  }else{
+    const step={semaine:7,'2semaines':14}[ev.rep]||1;let k=ev.du;
+    if(lo>k)k=addD(k,Math.ceil(diff(k,lo)/step)*step);
+    for(;k<=last;k=addD(k,step))if(ev.rep!=='ouvre'||!isWeekend(D(k)))add(k);
+  }
+  return out;
+}
+function eventItems(from,to,filter=e=>e.th||!hidden.has(e.cat)){
+  const out=[];
+  for(const ev of Object.values(ag))if(filter(ev))for(const s of starts(ev,from,to))out.push({ev,s,e:addD(s,diff(ev.du,ev.au)),t:ev.titre,de:ev.de,a:ev.a,c:ev.th?`--c:${TH[ev.th].c}`:`--c:var(--e-${ev.cat})`});
+  return out;
+}
+// Congés posés : les jours identiques qui se suivent forment une seule barre
+function leaveItems(from,to){
+  const out=[];let run=null;
+  for(let k=from;k<=to;k=addD(k,1)){
+    const v=leaveOf(k);
+    if(!v){run=null;continue}
+    if(v.am===v.pm){
+      if(run&&run.type===v.am)run.e=k;
+      else out.push(run={type:v.am,half:'day',s:k,e:k,t:LONG[v.am]});
+    }else{run=null;for(const h of ['am','pm'])if(v[h])out.push({type:v[h],half:h,s:k,e:k,t:`${LONG[v[h]]} ${h==='am'?'matin':'après-midi'}`})}
+  }
+  for(const it of out)it.c=`--c:var(--${it.type});--ci:var(--${it.type}-ink)`;
+  return out;
+}
+// Étend un congé aux jours voisins, par-dessus week-ends et fériés
+function leaveRun(k,same){
+  const edge=dir=>{let last=k;for(let x=addD(k,dir);;x=addD(x,dir)){if(same(leaveOf(x),x))last=x;else if(!isOff(D(x)))return last}};
+  return {s:edge(-1),e:edge(1)};
+}
+const isBar=it=>!it.de||diff(it.s,it.e)>1||(it.s<it.e&&it.a>it.de);   // plus de 24 h : affiché en barre
+const rank=it=>it.ev&&it.ev.th?0:it.type?1:2;   // séjours, puis congés, puis le reste
+const order=(a,b)=>rank(a)-rank(b)||(isBar(a)?0:1)-(isBar(b)?0:1)||(a.s<b.s?-1:a.s>b.s?1:0)||(a.de||'').localeCompare(b.de||'')||a.t.localeCompare(b.t);
+// Range les éléments d'une rangée de n jours sur des lignes, sans chevauchement
+function lanes(items,first,n){
+  const busy=[];
+  for(const it of items.sort(order)){
+    const c0=Math.max(0,diff(first,it.s)),c1=Math.min(n-1,diff(first,it.e));let l=0;
+    while(busy[l]&&busy[l].slice(c0,c1+1).some(Boolean))l++;
+    (busy[l]=busy[l]||Array(n).fill(false)).fill(true,c0,c1+1);
+    Object.assign(it,{c0,c1,lane:l,contl:diff(first,it.s)<0,contr:diff(first,it.e)>n-1});
+  }
+  return busy.length;
+}
+
+/* ===================================================================
+   16. AGENDA : affichage
+   =================================================================== */
+const agEl=$('agenda');
+let aview=pref('conges-aview')||(innerWidth<=600?'jour':'semaine');
+if(!AVIEWS.some(v=>v.k===aview))aview='semaine';
+let day=todayIso;             // jour de référence de la période affichée
+let shown=[];                 // éléments affichés (data-i = position dans cette liste)
+let query='',scrollKey='';
+const reg=it=>shown.push(it)-1;
+const title=it=>esc([it.t,it.de&&`${hfr(it.de)} – ${hfr(it.a)}`,it.ev&&it.ev.lieu].filter(Boolean).join(' · '));
+const bar=(it,row,off=0)=>`<button class="ev${it.type?' lv':''}${it.contl?' contl':''}${it.contr?' contr':''}" data-i="${reg(it)}" title="${title(it)}" style="${it.c};grid-row:${row};grid-column:${it.c0+1+off}/${it.c1+2+off}">${it.de&&!isBar(it)?`<b>${hfr(it.de)}</b> `:''}${it.ev&&it.ev.th?svgIcon(it.ev.th):''}${esc(it.t)}</button>`;
+const num=k=>`<button class="dn${k===todayIso?' today':''}" data-go="${k}" title="Voir ce jour" aria-label="${dayName(k)}">${+k.slice(8)}</button>`;
+
+function range(){
+  if(aview==='jour')return [day,day];
+  if(aview==='semaine'){const m=monday(day);return [m,addD(m,6)]}
+  if(aview==='mois'){const d=D(day),n=new Date(d.getFullYear(),d.getMonth()+1,0);return [monday(day.slice(0,8)+'01'),addD(monday(iso(n)),6)]}
+  return query?[addD(todayIso,-365),addD(todayIso,730)]:[day,addD(day,60)];
+}
+function monthView(from,to){
+  const max=innerWidth<=600?3:4;let h='<div class="agm"><div class="mh">'+['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'].map(x=>`<div>${x}</div>`).join('')+'</div>';
+  for(let w=from;w<=to;w=addD(w,7)){
+    const end=addD(w,6),items=[...leaveItems(w,end),...eventItems(w,end)],n=lanes(items,w,7),rows=Math.min(n,max);
+    h+=`<div class="mw" style="grid-template-rows:30px ${rows?`repeat(${rows+(n>max)},20px) `:''}1fr">`;
+    let heads='';
+    for(let i=0;i<7;i++){
+      const k=addD(w,i),hol=HOL.get(k);
+      h+=`<div class="mc${isOff(D(k))?' off':''}" data-day="${k}" style="grid-area:1/${i+1}/-1/${i+2}"></div>`;
+      heads+=`<div class="mhd${hol?' hol':''}${k.slice(0,7)!==day.slice(0,7)?' out':''}" style="grid-area:1/${i+1}">${num(k)}<span title="${hol||''}">${hol||''}</span></div>`;
+      const more=items.filter(it=>it.lane>=max&&it.c0<=i&&it.c1>=i).length;
+      if(more)heads+=`<button class="more" data-go="${k}" style="grid-area:${max+2}/${i+1}">+${more}</button>`;
+    }
+    h+=heads+items.filter(it=>it.lane<max).map(it=>bar(it,it.lane+2)).join('')+'</div>';
+  }
+  return h+'</div>';
+}
+// Événements d'une journée placés côte à côte quand ils se chevauchent
+function dayColumn(items,k){
+  const segs=items.filter(it=>it.s<=k&&it.e>=k).map(it=>({it,a:it.s<k?0:mins(it.de),b:it.e>k?1440:mins(it.a)})).filter(s=>s.b>s.a||s.it.s===s.it.e)
+    .map(s=>({...s,z:Math.max(s.b,s.a+25)})).sort((x,y)=>x.a-y.a||y.z-x.z);
+  let group=[],end=-1,h='';
+  const flush=()=>{
+    const cols=[];for(const s of group){let c=cols.findIndex(z=>z<=s.a);if(c<0)c=cols.length;cols[c]=s.z;s.c=c}
+    for(const {it,a,z,c} of group){const w=100/cols.length;
+      h+=`<button class="ev" data-i="${reg(it)}" title="${title(it)}" style="${it.c};top:${a/14.4}%;height:${(Math.min(z,1440)-a)/14.4}%;left:calc(${c*w}% + 2px);width:calc(${w}% - 4px)">${esc(it.t)}${z-a>=45?`<i>${hfr(it.de)} – ${hfr(it.a)}${it.ev.lieu?' · '+esc(it.ev.lieu):''}</i>`:''}${it.e===k?'<span class="rz"></span>':''}</button>`}
+    group=[];
+  };
+  for(const s of segs){if(s.a>=end)flush();group.push(s);end=Math.max(group.length>1?end:0,s.z)}
+  flush();return h;
+}
+function weekView(from,n){
+  const to=addD(from,n-1),items=eventItems(from,to),bars=[...leaveItems(from,to),...items.filter(isBar)],timed=items.filter(it=>!isBar(it)),rows=lanes(bars,from,n);
+  let heads='',cells='',cols='';
+  for(let i=0;i<n;i++){
+    const k=addD(from,i),d=D(k),hol=HOL.get(k),v=leaveOf(k);
+    heads+=`<div class="wd">${WEEKDAYS[d.getDay()]}${num(k)}${hol?`<small>${hol}</small>`:''}</div>`;
+    cells+=`<div class="ad" data-day="${k}" title="Ajouter sur la journée" style="grid-area:1/${i+2}/-1/${i+3}"></div>`;
+    cols+=`<div class="col${isOff(d)?' off':''}" data-day="${k}">`
+      +(v?['am','pm'].map((h,j)=>v[h]?`<div class="leave" style="--c:var(--${v[h]});top:${j?54.167:0}%;height:${j?45.833:54.167}%"></div>`:'').join(''):'')
+      +dayColumn(timed,k)+(k===todayIso?'<div class="nowl"></div>':'')+'</div>';
+  }
+  return `<div class="week" style="--n:${n}"><div class="wkin"><div class="wkhead"><div class="wkrow"><div class="gut"></div>${heads}</div>`
+    +`<div class="wkrow wkall" style="grid-template-rows:${rows?`repeat(${rows},20px) `:''}minmax(6px,1fr)"><div class="gut" style="grid-area:1/1/-1/2">jour</div>${cells}${bars.map(it=>bar(it,it.lane+1,1)).join('')}</div></div>`
+    +`<div class="wkrow wkbody"><div class="gut">${Array.from({length:24},(_,i)=>`<span>${i}h</span>`).join('')}</div>${cols}</div></div></div>`;
+}
+const norm=s=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+function listRows(from,to){
+  const q=norm(query.trim()),by={},put=(k,h)=>(by[k]=by[k]||[]).push(h);
+  if(!q)for(let k=from;k<=to;k=addD(k,1))if(HOL.has(k))put(k,`<div class="hn">${HOL.get(k)}</div>`);
+  const evs=q?eventItems(from,to,e=>norm([e.titre,e.lieu,e.note].join(' ')).includes(q)):eventItems(from,to);
+  for(const it of [...q?[]:leaveItems(from,to),...evs].sort(order)){
+    const until=it.e>it.s&&isBar(it)?` jusqu'au ${dayName(it.e)}`:'';
+    if(it.ev&&it.ev.th&&!it.de){put(it.s<from?from:it.s,banner({...it.ev,titre:it.t+until},''));continue}
+    put(it.s<from?from:it.s,`<button class="ev${it.type?' lv':''}" data-i="${reg(it)}" style="${it.c}">${it.de?`<b>${hfr(it.de)} – ${hfr(it.a)}</b> `:''}${esc(it.t)}${until}${it.ev&&it.ev.lieu?` <span>· ${esc(it.ev.lieu)}</span>`:''}</button>`);
+  }
+  return Object.keys(by).sort().map(k=>`<section class="lday"><h3${k===todayIso?' class="today"':''}>${k===todayIso?'Aujourd\'hui':dayName(k)}${k.slice(0,4)!==todayIso.slice(0,4)?' '+k.slice(0,4):''}</h3><div class="li">${by[k].join('')}</div></section>`).join('')
+    ||`<div class="none">${q?'Aucun événement trouvé.':'Rien de prévu sur ces deux mois.'}</div>`;
+}
+function renderAgenda(){
+  const [from,to]=range(),old=agEl.querySelector('.week'),pos=old&&[old.scrollLeft,old.scrollTop],d=D(day);
+  shown=[];
+  $('plabel').textContent=aview==='jour'?`${dayName(day)} ${day.slice(0,4)}`:aview==='semaine'?weekLabel(from,to):aview==='mois'?`${MONTHS[d.getMonth()]} ${d.getFullYear()}`:`Dès ${dayName(day)}`;
+  if(aview==='liste'){
+    if(!$('find'))agEl.innerHTML='<input id="find" class="find" type="search" placeholder="Rechercher un événement" aria-label="Rechercher un événement"><div id="rows"></div>';
+    $('find').value=query;$('rows').innerHTML=listRows(from,to);
+  }else agEl.innerHTML=aview==='mois'?monthView(from,to):weekView(from,aview==='jour'?1:7);
+  const wk=agEl.querySelector('.week');
+  if(wk){   // même période : on garde le défilement, sinon on se place vers 7h30
+    const key=aview+from;
+    if(pos&&key===scrollKey)[wk.scrollLeft,wk.scrollTop]=pos;
+    else{wk.scrollTop=48*7.5;wk.scrollLeft=diff(from,day)*(wk.scrollWidth-42)/7}
+    scrollKey=key;nowLine();
+  }else scrollKey='';
+  renderMini(from,to);
+}
+const weekLabel=(a,b)=>`${+a.slice(8)}${a.slice(0,7)===b.slice(0,7)?'':' '+ABBR[+a.slice(5,7)-1].toLowerCase()} – ${+b.slice(8)} ${ABBR[+b.slice(5,7)-1].toLowerCase()} ${b.slice(0,4)}`;
+function nowLine(){const l=agEl.querySelector('.nowl'),n=new Date();if(l)l.style.top=(n.getHours()*60+n.getMinutes())/14.4+'%'}
+function renderMini(from,to){
+  const d=D(day),first=monday(day.slice(0,8)+'01');
+  let h=`<div class="t">${MONTHS[d.getMonth()]} ${d.getFullYear()}</div>`+'LMMJVSD'.split('').map(x=>`<div>${x}</div>`).join('');
+  for(let i=0;i<42;i++){
+    const k=addD(first,i),v=leaveOf(k),out=k.slice(0,7)!==day.slice(0,7);
+    if(i>=35&&out&&i%7===0)break;
+    h+=`<button data-go="${k}" class="${[out&&'out',k===todayIso&&'today',v&&'lvd',aview!=='mois'&&aview!=='liste'&&k>=from&&k<=to&&'in'].filter(Boolean).join(' ')}"${v?` style="${setStyle(v)}"`:''} aria-label="${dayName(k)}">${+k.slice(8)}</button>`;
+  }
+  $('mini').innerHTML=h;
+  let k=todayIso,n=0;while(!leaveOf(k)&&n<400){k=addD(k,1);n++}
+  if(n===400){$('nextLeave').innerHTML='Prochain congé<strong>Aucun de posé</strong>';return}
+  const r=leaveRun(k,Boolean);let days=0;
+  for(let x=r.s;x<=r.e;x=addD(x,1)){const v=leaveOf(x);if(v)days+=(v.am?.5:0)+(v.pm?.5:0)}
+  $('nextLeave').innerHTML=`${n?'Prochain congé':'En congé'}<strong>${n?dayName(k):'jusqu\'au '+dayName(r.e)}</strong>${n===1?'demain, ':n?`dans ${n} jours, `:''}${fmt(days)} jour${days>1?'s':''} posé${days>1?'s':''}`;
+}
+
+/* ===================================================================
+   17. AGENDA : navigation, clics, glisser-déposer (souris)
+   =================================================================== */
+function ensureYears(){const [a,b]=range();for(let y=+a.slice(0,4);y<=+b.slice(0,4);y++)loadRemote(y)}
+function goAgenda(k,v){day=k;if(v){aview=v;pref('conges-aview',v)}render();ensureYears()}
+function shiftAgenda(dir){
+  if(aview==='mois'||aview==='liste'){
+    const d=D(day),m=new Date(d.getFullYear(),d.getMonth()+dir+1,0);   // même jour, un mois plus loin
+    query='';goAgenda(iso(new Date(m.getFullYear(),m.getMonth(),Math.min(d.getDate(),m.getDate()))));
+  }else goAgenda(addD(day,dir*(aview==='jour'?1:7)));
+}
+$('today').addEventListener('click',()=>{query='';scrollKey='';goAgenda(todayIso)});
+$('new').addEventListener('click',()=>{
+  const [a,b]=range(),k=todayIso>=a&&todayIso<=b?todayIso:day,h=Math.min(22,new Date().getHours()+1);
+  openEvent({s:k,e:k,de:hm(h*60),a:hm(h*60+60)});
+});
+$('cats').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  if(!hidden.delete(b.dataset.c))hidden.add(b.dataset.c);
+  pref('conges-hidden',[...hidden].join(','));render();
+});
+$('mini').addEventListener('click',e=>{const b=e.target.closest('[data-go]');if(b)goAgenda(b.dataset.go)});
+agEl.addEventListener('input',e=>{if(e.target.id==='find'){query=e.target.value;const [a,b]=range();shown=[];$('rows').innerHTML=listRows(a,b)}});
+
+const under=(e,sel)=>document.elementsFromPoint(e.clientX,e.clientY).find(x=>x.matches(sel)&&agEl.contains(x));
+const minuteAt=(col,e)=>{const r=col.getBoundingClientRect();return Math.max(0,Math.min(1439,(e.clientY-r.top)/r.height*1440))};
+let drag=null,dragged=false,ghost=null;
+function showGhost(col,a,b){
+  if(!ghost){ghost=document.createElement('div');ghost.className='ghost'}
+  if(ghost.parentNode!==col)col.append(ghost);
+  ghost.style.top=a/14.4+'%';ghost.style.height=(Math.min(b,1440)-a)/14.4+'%';ghost.textContent=`${hfr(hm(a))} – ${hfr(hm(b%1440))}`;
+}
+function endDrag(){agEl.querySelectorAll('.drop,.moving').forEach(x=>x.classList.remove('drop','moving'));if(ghost)ghost.remove();ghost=null;drag=null}
+agEl.addEventListener('pointerdown',e=>{
+  dragged=false;
+  if(e.pointerType!=='mouse'||e.button||aview==='liste')return;
+  const el=e.target.closest('.ev'),col=under(e,'.col'),dayEl=under(e,'[data-day]');
+  if(!dayEl)return;
+  if(el){
+    const it=shown[el.dataset.i];if(!it.ev)return;
+    drag={it,el,x:e.clientX,y:e.clientY,from:dayEl.dataset.day,min:col?minuteAt(col,e):0,mode:e.target.closest('.rz')?'size':col?'time':'day'};
+  }else if(col&&e.target.closest('.col')){e.preventDefault();drag={mode:'new',col,x:e.clientX,y:e.clientY,a:Math.floor(minuteAt(col,e)/15)*15}}
+});
+addEventListener('pointermove',e=>{
+  if(!drag)return;
+  if(!dragged&&Math.hypot(e.clientX-drag.x,e.clientY-drag.y)<5)return;
+  dragged=true;
+  if(drag.mode==='new'){
+    drag.b=Math.max(drag.a+15,Math.min(1440,Math.ceil(minuteAt(drag.col,e)/15)*15));showGhost(drag.col,drag.a,drag.b);return;
+  }
+  drag.el.classList.add('moving');
+  const cell=under(e,drag.mode==='day'?'[data-day]:not(.col)':'.col');if(!cell)return;
+  const {it}=drag;
+  if(drag.mode==='day'){
+    agEl.querySelectorAll('.drop').forEach(x=>x.classList.remove('drop'));cell.classList.add('drop');drag.dd=diff(drag.from,cell.dataset.day);
+  }else if(drag.mode==='size'){
+    const col=drag.el.closest('.col'),a=it.s<it.e?0:mins(it.de);
+    drag.b=Math.max(a+15,Math.min(1440,Math.round(minuteAt(col,e)/15)*15));showGhost(col,a,drag.b);
+  }else{
+    const len=diff(it.s,it.e)*1440+mins(it.a)-mins(it.de);
+    drag.dd=diff(drag.from,cell.dataset.day);
+    const a=Math.max(0,Math.min(1425,Math.round((mins(it.de)+minuteAt(cell,e)-drag.min)/15)*15));
+    drag.a=a;drag.b=a+len;showGhost(cell,a,drag.b);
+  }
+});
+addEventListener('pointerup',()=>{
+  const g=drag;if(!g)return;endDrag();if(!dragged)return;
+  if(g.mode==='new'){if(g.b){const k=g.col.dataset.day;openEvent({s:k,e:g.b===1440?addD(k,1):k,de:hm(g.a),a:hm(g.b%1440)})}return}
+  const {it}=g,v={...it.ev,du:it.s,au:it.e};
+  if(g.mode==='size'){if(g.b===undefined)return;v.a=hm(g.b%1440);if(g.b===1440)v.au=addD(v.au,1)}
+  else if(g.dd===undefined)return;
+  else if(g.mode==='day'){v.du=addD(it.s,g.dd);v.au=addD(it.e,g.dd)}
+  else{v.du=addD(it.s,g.dd);v.de=hm(g.a);v.au=addD(v.du,Math.floor(g.b/1440));v.a=hm(g.b%1440)}
+  if(v.du===it.s&&v.au===it.e&&v.de===it.de&&v.a===it.a)return;
+  storeEvent(it.ev,it.s,v,'une');
+  if(it.ev.rep)flash('Modifié pour cette fois seulement');
+});
+addEventListener('pointercancel',()=>{if(drag)endDrag()});
+agEl.addEventListener('click',e=>{
+  if(dragged&&e.detail){dragged=false;return}   // fin d'un glisser, pas un clic
+  const go=e.target.closest('[data-go]'),ev=e.target.closest('.ev'),cell=e.target.closest('[data-day]');
+  const sj=e.target.closest('[data-sj]');
+  if(sj)openSejour(sj.dataset.sj);
+  else if(go)goAgenda(go.dataset.go,'jour');
+  else if(ev){const it=shown[ev.dataset.i];it.ev?openEvent(it):openLeave(it)}
+  else if(cell&&cell.classList.contains('col')){const m=Math.min(1380,Math.floor(minuteAt(cell,e)/30)*30),k=cell.dataset.day;openEvent({s:k,e:m===1380?addD(k,1):k,de:hm(m),a:hm((m+60)%1440)})}
+  else if(cell){const k=cell.dataset.day;openEvent(aview==='mois'?{s:k,e:k,de:'09:00',a:'10:00'}:{s:k,e:k,de:null,a:null})}
+});
+
+/* ===================================================================
+   18. FENÊTRE : créer, modifier, supprimer un événement ou un congé
+   =================================================================== */
+const dlg=$('dlg');
+let F=null;   // ce qui est en cours : {kind, ev, occ, leave, cat, scope, type, dur}
+$('fRep').innerHTML=REPEATS.map(([k,n])=>`<option value="${k}">${n}</option>`).join('');
+function paintForm(){
+  const isEv=F.kind==='ev',all=!isEv||$('fAll').checked,one=isEv&&F.ev&&F.ev.rep&&F.scope==='une';
+  const press=(box,k)=>box.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===k));
+  $('fCat').innerHTML=CATS.map(c=>`<button type="button" data-k="${c.k}" style="--c:var(--e-${c.k});--ci:var(--card)"><span class="dot"></span>${c.n}</button>`).join('');
+  $('fType').innerHTML=TYPES.filter(t=>t.k!=='X').map(t=>`<button type="button" data-k="${t.k}" style="--c:var(--${t.k});--ci:var(--${t.k}-ink)"><span class="dot"></span>${t.n}</button>`).join('');
+  $('fDur').innerHTML=DURS.map(t=>`<button type="button" data-k="${t.k}">${t.n}</button>`).join('');
+  $('fTh').innerHTML=(F.ev?'':'<button type="button" data-k="">Aucun</button>')+THEMES.map(t=>`<button type="button" data-k="${t.k}" title="${t.n}" aria-label="${t.n}" style="--c:${t.c};--ci:#fff">${svgIcon(t.k)}</button>`).join('');
+  press($('fTh'),F.th);
+  press($('fKind'),F.kind);press($('fCat'),F.cat);press($('fScope'),F.scope);press($('fType'),F.type);press($('fDur'),F.dur);
+  dlg.querySelectorAll('.ek').forEach(x=>x.hidden=!isEv);dlg.querySelectorAll('.lk').forEach(x=>x.hidden=isEv);dlg.querySelectorAll('.tk').forEach(x=>x.hidden=all);
+  const sj=!isEv||!!F.ev&&!!F.ev.th;   // thème : pour un congé ou un séjour, pas pour un événement ordinaire
+  $('fThBox').hidden=!sj;$('fCat').hidden=!isEv||sj;$('fPic').hidden=!sj||!F.th;
+  if(F.th){$('fPicIm').className='sc-'+F.th;$('fThName').textContent=TH[F.th].n;$('fPicSet').textContent=pics[F.th]?'Changer la photo':'Mettre ma photo';$('fPicDel').hidden=!pics[F.th]}
+  $('fWhen').classList.toggle('full',all);
+  $('fKind').hidden=!!(F.ev||F.leave);$('fScope').hidden=!(isEv&&F.ev&&F.ev.rep);
+  $('fRepBox').hidden=!isEv||one||sj;$('fJusqueBox').hidden=!$('fRep').value;
+  $('fDel').hidden=!(F.ev||F.leave);$('fDel').textContent=F.leave?'Retirer ce congé':one?'Supprimer cette fois':F.ev&&F.ev.rep?'Supprimer la série':'Supprimer';
+  $('fErr').hidden=true;
+  if(!isEv)leaveInfo();
+}
+function openForm(state,s,e){
+  F={th:'',cat:'perso',scope:'une',type:'CP',dur:'day',...state};
+  $('fDu').value=s;$('fAu').value=e;paintForm();
+  if(!dlg.open)dlg.showModal();
+}
+function openEvent(it){
+  const ev=it.ev||{};
+  $('fTitre').value=ev.titre||'';$('fAll').checked=!it.de;$('fDe').value=it.de||'09:00';$('fA').value=it.a||'10:00';
+  $('fRep').value=ev.rep||'';$('fJusque').value=ev.jusque||'';$('fLieu').value=ev.lieu||'';$('fNote').value=ev.note||'';
+  openForm({kind:'ev',ev:it.ev||null,occ:it.s,cat:ev.cat||pref('conges-cat')||'perso',th:ev.th||''},it.s,it.e);
+  if(!it.ev)$('fTitre').focus();
+}
+const openSejour=id=>{const e=ag[id];if(e)openEvent({ev:e,s:e.du,e:e.au,de:e.de,a:e.a})};
+cal.addEventListener('click',e=>{const b=e.target.closest('[data-sj]');if(b)openSejour(b.dataset.sj)});
+function openLeave(it){
+  const r=it.half==='day'?leaveRun(it.s,v=>v&&v.am===it.type&&v.pm===it.type):it;
+  const sj=sejours(r.s,r.e)[0];
+  openForm({kind:'leave',ev:null,sj,th:sj?sj.th:'',type:it.type,dur:it.half,leave:{s:r.s,e:r.e,type:it.type,dur:it.half}},r.s,r.e);
+}
+// Congé décrit par la fenêtre : jours ouvrés à poser, et jours de l'ancien congé à retirer d'abord
+const halves=d=>d==='day'?['am','pm']:[d];
+const oldLeave=()=>F.leave?[{keys:rangeKeys(F.leave.s,F.leave.e).filter(k=>halves(F.leave.dur).every(h=>(leaveOf(k)||{})[h]===F.leave.type)),halves:halves(F.leave.dur),t:null}]:[];
+const newLeave=()=>[...oldLeave(),{keys:rangeKeys($('fDu').value,$('fAu').value),halves:halves(F.dur),t:F.type}];
+const datesOk=()=>$('fDu').value&&$('fAu').value&&$('fDu').value<=$('fAu').value&&diff($('fDu').value,$('fAu').value)<=366;
+function leaveInfo(){
+  if(!datesOk()){$('fInfo').textContent='';return}
+  const keys=rangeKeys($('fDu').value,$('fAu').value),n=keys.length*(F.dur==='day'?1:.5),after=daysAfter(newLeave());
+  const left=F.type==='SS'?[]:Object.keys(after).filter(y=>keys.some(k=>k.startsWith(y))).map(y=>{
+    const r=((store[y]&&store[y].totals)||DEF)[F.type]-countDays(after[y])[F.type];
+    return `${r<0?'dépassement de':'il restera'} ${fmt(Math.abs(r))} ${F.type}${Object.keys(after).length>1?' en '+y:''}`});
+  $('fInfo').textContent=[`${fmt(n)} jour${n>1?'s':''} ouvré${n>1?'s':''}`,...left].join(', ');
+}
+function storeEvent(ev,occ,v,scope){   // ev = null pour un nouvel événement
+  if(!ev){const id=newId();commitEvents({[id]:{...v,id}});return}
+  if(!ev.rep){commitEvents({[ev.id]:{...v,id:ev.id,sauf:[]}});return}
+  if(scope==='une'){const id=newId();commitEvents({[ev.id]:{...ev,sauf:[...ev.sauf,occ]},[id]:{...v,id,rep:'',jusque:'',sauf:[]}});return}
+  const n=diff(occ,v.du),du=v.rep?addD(ev.du,n):v.du;   // série : tout se décale d'autant
+  commitEvents({[ev.id]:{...v,id:ev.id,du,au:addD(du,diff(v.du,v.au)),sauf:v.rep?ev.sauf.map(k=>addD(k,n)):[]}});
+}
+function fail(msg){$('fErr').textContent=msg;$('fErr').hidden=false}
+$('form').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const du=$('fDu').value,au=$('fAu').value;
+  if(!datesOk()){fail(du&&au&&du<=au?'La période est trop longue (un an au plus).':'La fin est avant le début.');return}
+  if(F.kind==='leave'){
+    if(!rangeKeys(du,au).length){fail('Aucun jour ouvré sur ces dates.');return}
+    await Promise.all([...new Set([du,au].map(k=>+k.slice(0,4)))].map(loadRemote));   // ne pas écraser une année pas encore lue
+    // le séjour suit les dates du congé, en gardant les week-ends ajoutés avant ou après
+    const s=F.sj,pre=s?Math.max(0,diff(s.du,F.leave.s)):0,post=s?Math.max(0,diff(F.leave.e,s.au)):0,a=addD(du,-pre),b=addD(au,post);
+    const evs=s?{[s.id]:F.th?{...s,du:a,au:b,th:F.th,titre:s.titre===TH[s.th].n?TH[F.th].n:s.titre}:null}:F.th?sejourChanges(a,b,F.th):{};
+    changeLeave(newLeave(),evs);dlg.close();return;
+  }
+  const all=$('fAll').checked,de=$('fDe').value,a=$('fA').value;
+  if(!all&&(!de||!a)){fail('Indiquez les deux heures, ou « Toute la journée ».');return}
+  if(!all&&du===au&&a<=de){fail('La fin est avant le début.');return}
+  const v={titre:$('fTitre').value.trim()||(F.ev&&F.ev.th?TH[F.th].n:'Sans titre'),th:F.ev&&F.ev.th?F.th:'',du,au,de:all?null:de,a:all?null:a,cat:F.cat,lieu:$('fLieu').value.trim(),note:$('fNote').value.trim(),rep:$('fRep').value,jusque:$('fRep').value?$('fJusque').value:'',sauf:[]};
+  if(v.jusque&&v.jusque<(F.ev&&F.ev.rep?F.ev.du:du)){fail('La répétition se termine avant de commencer.');return}
+  pref('conges-cat',F.cat);
+  storeEvent(F.ev,F.occ,v,F.scope);dlg.close();
+  if(!v.th&&hidden.delete(F.cat)){pref('conges-hidden',[...hidden].join(','));render()}   // sinon l'événement resterait invisible
+});
+$('fDel').addEventListener('click',()=>{
+  if(F.leave)changeLeave(oldLeave(),F.sj?{[F.sj.id]:null}:{});
+  else if(F.ev.rep&&F.scope==='une')commitEvents({[F.ev.id]:{...F.ev,sauf:[...F.ev.sauf,F.occ]}});
+  else commitEvents({[F.ev.id]:null});
+  dlg.close();flash('Supprimé · Ctrl+Z pour annuler');
+});
+$('fCancel').addEventListener('click',()=>dlg.close());
+for(const [id,key] of [['fKind','kind'],['fCat','cat'],['fScope','scope'],['fType','type'],['fDur','dur'],['fTh','th']])
+  $(id).addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;
+    if(key==='th'&&F.ev&&F.th&&$('fTitre').value===TH[F.th].n)$('fTitre').value=TH[b.dataset.k].n;   // le titre suit le thème s'il n'a pas été changé
+    F[key]=b.dataset.k;paintForm()});
+$('fPicSet').addEventListener('click',()=>$('fPicFile').click());
+$('fPicDel').addEventListener('click',()=>{setPic(F.th,null);paintForm()});
+$('fPicFile').addEventListener('change',async e=>{
+  const f=e.target.files[0],k=F.th;e.target.value='';if(!f)return;
+  try{setPic(k,await shrink(f));paintForm()}catch(err){fail('Cette image ne peut pas être lue : essayez un JPEG ou un PNG.')}
+});
+$('fAll').addEventListener('change',paintForm);$('fRep').addEventListener('change',paintForm);
+// Changer le début décale la fin d'autant
+let lastDu='',lastDe='';
+$('fDu').addEventListener('focus',()=>{lastDu=$('fDu').value});$('fDe').addEventListener('focus',()=>{lastDe=$('fDe').value});
+$('fDu').addEventListener('change',()=>{const v=$('fDu').value;if(v&&lastDu&&$('fAu').value)$('fAu').value=addD($('fAu').value,diff(lastDu,v));if(v)lastDu=v;paintForm()});
+$('fAu').addEventListener('change',paintForm);
+$('fDe').addEventListener('change',()=>{const v=$('fDe').value;if(v&&lastDe&&$('fA').value&&$('fDu').value===$('fAu').value)$('fA').value=hm(Math.min(1439,Math.max(0,mins($('fA').value)+mins(v)-mins(lastDe))));if(v)lastDe=v});
+// Raccourcis de l'agenda : N = nouveau, T = aujourd'hui
+addEventListener('keydown',e=>{
+  if(app!=='agenda'||dlg.open||e.ctrlKey||e.metaKey||e.altKey||/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName))return;
+  if(e.key==='n'){e.preventDefault();$('new').click()}
+  if(e.key==='t')$('today').click();
+});
+// Page laissée ouverte : on retente ce qui n'a pas pu être enregistré, la ligne de l'heure avance, et le jour change à minuit
+setInterval(()=>{if(agReady)pushAgenda();if(picDirty.size)pushPics();const k=iso(new Date());if(k!==todayIso){if(day===todayIso)day=k;todayIso=k;if(!drag)render()}else nowLine()},60000);
+
+$('apps').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b||b.dataset.a===app)return;
+  app=b.dataset.a;pref('conges-app',app);scrollKey='';render();app==='agenda'?ensureYears():loadRemote(year);
+});
 
 render();
 }
